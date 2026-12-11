@@ -1,10 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getActiveUserId, getUserById, getUserByEmail } from "@/lib/auth";
 import { requireSupabase } from "@/lib/supabase";
-import { signValue, verifyValue } from "@/lib/cookie-sign";
+import { signValue } from "@/lib/cookie-sign";
 import { hashPassword, verifyPassword, isHashedPassword, isWeakPassword } from "@/lib/password";
 import { isRateLimited } from "@/lib/rate-limit";
 import { provisionNewTenant, upsertMarketingLead } from "@/lib/onboarding";
+import {
+  createPasswordResetToken,
+  parsePasswordResetToken,
+  passwordResetFingerprintMatches,
+} from "@/lib/password-reset";
+import { sendPasswordResetEmail, getAppBaseUrl } from "@/lib/mailer";
 import { cookies } from "next/headers";
 
 export async function GET() {
@@ -32,13 +38,6 @@ function sanitizeUser(user: Record<string, unknown>) {
   const safe = { ...user };
   delete safe.password;
   return safe;
-}
-
-/** Builds a signed one-time reset URL valid for 2 hours. */
-function createResetUrl(email: string): string {
-  const expiresAt = Date.now() + 2 * 60 * 60 * 1000;
-  const token = signValue(`reset:${email}:${expiresAt}`);
-  return `/reset-password?token=${encodeURIComponent(token)}`;
 }
 
 export async function POST(req: NextRequest) {
@@ -221,8 +220,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: true });
     }
 
-    // 6. FORGOT PASSWORD — issues a signed, time-limited reset token.
-    //    No mailer is wired yet, so the reset link is returned to the client to show.
+    // 6. FORGOT PASSWORD — issues a signed, expiring, single-use reset token
+    //    and emails it. The token/link is NEVER returned to the caller:
+    //    returning it would let anyone who knows an email take over the account.
+    //    Same generic response whether or not the account exists (no enumeration).
     if (action === "forgot_password") {
       const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
       if (isRateLimited(`forgot:${ip}`, 3, 10 * 60 * 1000)) {
@@ -236,40 +237,53 @@ export async function POST(req: NextRequest) {
 
       const cleanEmail = email.trim().toLowerCase();
       const existing = await getUserByEmail(cleanEmail).catch(() => null);
-      const payload = existing ? { resetUrl: createResetUrl(cleanEmail) } : {};
-      // Same response whether or not the account exists (no user enumeration).
-      return NextResponse.json({ success: true, ...payload });
+      if (existing && !existing.is_blocked) {
+        try {
+          const token = createPasswordResetToken(cleanEmail, existing.password || "");
+          const resetUrl = `${getAppBaseUrl()}/reset-password?token=${encodeURIComponent(token)}`;
+          await sendPasswordResetEmail(cleanEmail, resetUrl);
+        } catch (e) {
+          // Fail closed: no email, no token in the response — just log server-side.
+          console.error(
+            "Failed to issue password reset email:",
+            e instanceof Error ? e.message : String(e)
+          );
+        }
+      }
+      return NextResponse.json({
+        success: true,
+        message: "لو البريد ده مسجل، هنبعتله رابط استعادة كلمة المرور.",
+      });
     }
 
-    // 7. RESET PASSWORD — consumes the signed token to set a new password
+    // 7. RESET PASSWORD — consumes the signed token to set a new password.
+    //    The token embeds a fingerprint of the password hash it was issued
+    //    against, so it dies as soon as the password changes (single-use).
     if (action === "reset_password") {
       const { token, password } = body;
       if (!token || typeof token !== "string") {
         return NextResponse.json({ error: "الرابط غير صالح أو منتهي الصلاحية" }, { status: 400 });
       }
-      if (!password || isWeakPassword(password)) {
+      if (
+        typeof password !== "string" ||
+        password.length < 6 ||
+        password.length > 128 ||
+        isWeakPassword(password)
+      ) {
         return NextResponse.json(
-          { error: "كلمة المرور ضعيفة — لازم 6 حروف على الأقل ومفيش أرقام متتالية سهلة" },
+          { error: "كلمة المرور ضعيفة — لازم 6 حروف على الأقل ومفيش كلمات مرور سهلة متوقعة" },
           { status: 400 }
         );
       }
 
-      const raw = verifyValue(token);
-      const parsed = raw?.startsWith("reset:") ? raw : null;
+      const parsed = parsePasswordResetToken(token);
       if (!parsed) {
         return NextResponse.json({ error: "الرابط غير صالح أو منتهي الصلاحية" }, { status: 400 });
       }
 
-      const parts = parsed.split(":");
-      const cleanEmail = parts[1]?.toLowerCase();
-      const expiresAt = Number(parts[2] || 0);
-      if (!cleanEmail || !expiresAt || expiresAt < Date.now()) {
+      const user = await getUserByEmail(parsed.email);
+      if (!user || !passwordResetFingerprintMatches(parsed, user.password || "")) {
         return NextResponse.json({ error: "الرابط غير صالح أو منتهي الصلاحية" }, { status: 400 });
-      }
-
-      const user = await getUserByEmail(cleanEmail);
-      if (!user) {
-        return NextResponse.json({ error: "الحساب غير موجود" }, { status: 404 });
       }
 
       const client = requireSupabase();
