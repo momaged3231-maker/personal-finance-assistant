@@ -24,7 +24,7 @@ import {
   gamEyaPeriodUnitPlural,
 } from "./finance";
 import { getActiveRecurringBills, getUpcomingBills } from "./bills";
-import { getUserById } from "./auth";
+import { getUserRecordById } from "./user-session";
 import { evaluateAiDailyAllowance, isPaidPlanActive } from "./subscription";
 import { searchKnowledge } from "./knowledge";
 import {
@@ -206,7 +206,7 @@ export interface AiDailyLimitResult {
  * user turns in ai_messages (UTC day). Paid-active users are unlimited.
  */
 export async function checkAiDailyLimit(userId: number): Promise<AiDailyLimitResult> {
-  const user = await getUserById(userId);
+  const user = await getUserRecordById(userId);
   const paidActive = user ? isPaidPlanActive(user) : false;
 
   const startOfToday = new Date();

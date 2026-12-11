@@ -1,7 +1,7 @@
 import { requireSupabase } from "./supabase";
 import { hashPassword } from "./password";
 import { assertPiastres } from "./money";
-import { bumpSessionVersion } from "./auth";
+import { bumpSessionVersion } from "./user-session";
 import {
   Account,
   Transaction,
