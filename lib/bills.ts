@@ -1,5 +1,12 @@
 import { requireSupabase } from "./supabase";
-import { egpToPiastres, formatEgp } from "./finance";
+import { formatEgp } from "./finance";
+import { assertPiastres, egpToPiastresStrict } from "./money";
+
+/** Bill amounts enter this module in EGP (UI/AI) and are stored in piastres. */
+function billAmountToPiastres(amountEgp: unknown): number {
+  const piastres = egpToPiastresStrict(amountEgp);
+  return assertPiastres(piastres, { field: "مبلغ الفاتورة" });
+}
 
 export interface RecurringBill {
   id: number;
@@ -103,7 +110,7 @@ export async function createRecurringBill(input: CreateBillInput, userId: number
     .insert({
       user_id: userId,
       name: input.name,
-      amount: egpToPiastres(input.amount),
+      amount: billAmountToPiastres(input.amount),
       category: input.category || "فواتير والتزامات",
       account_id: input.account_id || null,
       frequency: input.frequency || "monthly",
@@ -134,7 +141,7 @@ export async function updateRecurringBill(id: number, input: UpdateBillInput, us
   const updates: Record<string, unknown> = { updated_at: now };
 
   if (input.name !== undefined) updates.name = input.name;
-  if (input.amount !== undefined) updates.amount = egpToPiastres(input.amount);
+  if (input.amount !== undefined) updates.amount = billAmountToPiastres(input.amount);
   if (input.category !== undefined) updates.category = input.category;
   if (input.account_id !== undefined) updates.account_id = input.account_id;
   if (input.frequency !== undefined) updates.frequency = input.frequency;

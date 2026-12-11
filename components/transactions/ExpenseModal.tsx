@@ -61,7 +61,7 @@ export default function ExpenseModal({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "create_expense",
-          amount: parseFloat(amount),
+          amountEgp: parseFloat(amount),
           description: description.trim() || category,
           category,
           accountId,

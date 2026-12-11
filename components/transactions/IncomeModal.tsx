@@ -75,7 +75,7 @@ export default function IncomeModal({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "create_income",
-          amount: parseFloat(amount),
+          amountEgp: parseFloat(amount),
           description: description.trim() || ((category === "عمولة" || category === "صيانة") ? "إيراد عمولة" : category),
           category: category === "صيانة" ? "عمولة" : category,
           accountId,

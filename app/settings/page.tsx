@@ -400,7 +400,7 @@ export default function SettingsPage() {
         body: JSON.stringify({
           action: "create_account",
           name: newAccName.trim(),
-          openingBalance: parseFloat(newAccBalance) || 0,
+          openingBalanceEgp: parseFloat(newAccBalance) || 0,
         }),
       });
       if (res.ok) {

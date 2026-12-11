@@ -160,7 +160,7 @@ export function BillsManager() {
         action: editingBill ? "update" : "create",
         id: editingBill?.id,
         name: formData.name,
-        amount: Number(formData.amount),
+        amountEgp: Number(formData.amount),
         category: formData.category,
         account_id: formData.account_id ? Number(formData.account_id) : null,
         frequency: formData.frequency,

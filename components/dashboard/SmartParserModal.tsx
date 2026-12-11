@@ -96,7 +96,7 @@ export default function SmartParserModal({
 
       const payload: Record<string, unknown> = {
         action: actionType,
-        amount: parsedResult.amount,
+        amountPiastres: parsedResult.amount,
         description: parsedResult.description,
         category: parsedResult.category,
         accountId: selectedAccountId,

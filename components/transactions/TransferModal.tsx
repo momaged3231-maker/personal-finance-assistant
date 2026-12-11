@@ -57,7 +57,7 @@ export default function TransferModal({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "create_transfer",
-          amount: parseFloat(amount),
+          amountEgp: parseFloat(amount),
           description: description.trim() || undefined,
           fromAccountId,
           toAccountId,

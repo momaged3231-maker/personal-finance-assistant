@@ -80,7 +80,7 @@ export default function EditTransactionModal({
         body: JSON.stringify({
           action: "update_transaction",
           id: transaction?.id,
-          amount: parseFloat(amount),
+          amountEgp: parseFloat(amount),
           description: description.trim() || category,
           category,
           accountId,

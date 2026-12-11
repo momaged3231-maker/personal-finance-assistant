@@ -293,6 +293,9 @@ export async function POST(req: NextRequest) {
   } catch (error: unknown) {
     console.error("AI Route Error:", error);
     const msg = error instanceof Error ? error.message : "Error processing message";
+    if (error instanceof RangeError) {
+      return NextResponse.json({ error: msg }, { status: 400 });
+    }
     return NextResponse.json({ error: msg }, { status: 500 });
   }
 }

@@ -18,7 +18,7 @@ import {
   Bell,
   CalendarClock,
 } from "lucide-react";
-import { formatEgp, egpToPiastres, DebtItem, GamEyaMeta, GamEyaInstallment } from "@/lib/types";
+import { formatEgp, egpToPiastres, piastresToEgp, DebtItem, GamEyaMeta, GamEyaInstallment } from "@/lib/types";
 import {
   normalizeGamEyaFrequency,
   gamEyaFreqLabel,
@@ -120,7 +120,7 @@ export default function DebtsPage() {
             action: "create_gam_eya",
             title: formTitle,
             personName: formPerson,
-            monthlyInstallment: parseFloat(formInstallment),
+            monthlyInstallmentEgp: parseFloat(formInstallment),
             totalMonths: parseFloat(formMonths),
             receiptMonth: formReceiptMonth ? parseFloat(formReceiptMonth) : undefined,
             installmentDay: formDayNum ? parseFloat(formDayNum) : undefined,
@@ -159,7 +159,7 @@ export default function DebtsPage() {
           type: formType,
           title: formTitle,
           personName: formPerson,
-          amount: parseFloat(formAmount),
+          amountEgp: parseFloat(formAmount),
           dueDate: formDueDate || undefined,
         }),
       });
@@ -189,7 +189,7 @@ export default function DebtsPage() {
         body: JSON.stringify({
           action: "update_debt_payment",
           id: selectedDebt.id,
-          paidAmount: newPaid,
+          paidAmountEgp: piastresToEgp(newPaid),
         }),
       });
 
@@ -259,7 +259,7 @@ export default function DebtsPage() {
             id: editDebt.id,
             title: editTitle,
             personName: editPerson,
-            monthlyInstallment: parseFloat(editInstallment),
+            monthlyInstallmentEgp: parseFloat(editInstallment),
             totalMonths: parseFloat(editMonths),
             receiptMonth: editReceiptMonth ? parseFloat(editReceiptMonth) : undefined,
             installmentDay: editDayNum ? parseFloat(editDayNum) : undefined,
@@ -291,7 +291,7 @@ export default function DebtsPage() {
           type: editType,
           title: editTitle,
           personName: editPerson,
-          amount: parseFloat(editAmount),
+          amountEgp: parseFloat(editAmount),
           dueDate: editDueDate || undefined,
         }),
       });
