@@ -1,36 +1,72 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# صحبي — مساعدك المالي الشخصي
 
-## Getting Started
+منصة إدارة مالية شخصية بالعربية: دخل ومصروفات وتحويلات، ديون وجمعيات، أهداف توفير،
+ميزانيات، فواتير دورية بتنبيهات، ومساعد ذكاء اصطناعي يفهم العامية المصرية.
 
-First, run the development server:
+**Stack:** Next.js 16 (App Router) + React 19 + TypeScript + Tailwind CSS 4 ·
+Supabase/Postgres (خادمياً بـ service-role key فقط، RLS مقفلة على anon) ·
+OpenAI-compatible providers · Web Push · PWA · Vercel Cron.
+
+## التشغيل المحلي
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+cp .env.example .env.local   # ثم املأ القيم الحقيقية
+npm run dev                  # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+كل المتغيرات المطلوبة موثّقة في `.env.example`. أهمها:
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+| المتغير | ملحوظة |
+|---|---|
+| `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` | خادمي فقط — لا تبدأ بـ `NEXT_PUBLIC_` أبداً |
+| `COOKIE_SIGNING_SECRET` | **إلزامي** — التطبيق يرفض توقيع الكوكيز بدونه |
+| `RESEND_API_KEY` / `PASSWORD_RESET_FROM` / `NEXT_PUBLIC_SITE_URL` | إرسال روابط استعادة كلمة المرور بالإيميل |
+| `CRON_SECRET` | **إلزامي** لعمل Cron الفواتير (Vercel يرسله Bearer تلقائياً) |
+| `VAPID_*` | Web Push (اختياري) |
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## إعداد قاعدة البيانات
 
-## Learn More
+1. شغّل `supabase_schema.sql` في Supabase SQL Editor (idempotent: آمن على DB موجودة).
+2. (اختياري، مرة واحدة) أنشئ أول أدمن من قالب `supabase/seed.example.sql`
+   بعد توليد هاش `scrypt` حقيقي — لا توجد أي بيانات دخول افتراضية في السكيمة.
 
-To learn more about Next.js, take a look at the following resources:
+## الأوامر
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+| الأمر | الوصف |
+|---|---|
+| `npm run dev` | التطوير |
+| `npm run build` | بناء الإنتاج |
+| `npm run lint` | ESLint (توجد مشاكل قديمة معروفة قبل P0) |
+| `npm test` | اختبارات الوحدة (node:test عبر tsx) — بدون أي اتصال بقاعدة بيانات |
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## نموذج الأمان والجلسات
 
-## Deploy on Vercel
+- كوكيز جلسة موقّعة HMAC تحمل `userId:sessionVersion`؛ كل طلب API محمي
+  يتحقق خادمياً من النسخة + حالة الحساب (حظر/تعليق/انتهاء اشتراك).
+- تسجيل الخروج، تغيير/إعادة تعيين كلمة المرور، والحظر — كلها تبطل الجلسات فوراً.
+- روابط الاستعادة تُرسل بالإيميل فقط، صالحة ساعتين، وأحادية الاستخدام
+  (مرتبطة ببصمة الهاش الحالي لكلمة المرور).
+- المبالغ: التخزين والمنطق الداخلي **بالقرش** (integer)، والـ API
+  بـ `*Egp` / `*Piastres` صريحة وبلا تخمين وحدة (`lib/money.ts`).
+- التسجيل الذاتي يبدأ دائماً بالخطة المجانية؛ الخطط المدفوعة تُفعّل بعد تأكيد دفع.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## ملاحظات إطلاق إصلاحات P0 (قبل النشر)
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+1. **رتّب النشر:** شغّل `supabase_schema.sql` المُحدّث على قاعدة البيانات أولاً
+   (يضيف `users.session_version` وقيود `CHECK amount > 0`)، **ثم** انشر الكود.
+   الكود يتحمّل غياب العمود مؤقتاً، لكن الإبطال الفعلي للجلسات يحتاجه.
+2. **تدقيق بيانات قديمة (مهم):** قيود `amount > 0` سترفض التفعيل لو فيه صفوف
+   مخالفة:
+   ```sql
+   select count(*) from transactions where amount <= 0;
+   select count(*) from debts where amount <= 0 or paid_amount < 0;
+   ```
+   تنبيه: صفوف تضررت من bug الوحدة القديم (>1000) قيمها موجبة فتمرّ رقمياً
+   ولا يمكن اكتشافها آلياً بموثوقية — راجع يدوياً المعاملات الكبيرة الحديثة.
+3. اضبط `CRON_SECRET` و`RESEND_*` (+ تحقق من دومين المرسل في Resend) قبل النشر؛
+   بدونهم الـ Cron مرفوض واستعادة كلمة المرور لا تصل (fail-closed).
+4. آثار متوقعة عند النشر: روابط استعادة قديمة تبطل، وأي جلسة أُبطلت نسختها
+   تحتاج تسجيل دخول جديد. جلسات `v0` الحالية تستمر حتى أول تغيير نسخة.
+5. لا تنشر Production قبل: `npm test` + `npx tsc --noEmit` + `npm run build`
+   على الدرجة المستهدفة، وتجربة دخول/استعادة/عملية 1500 جنيه على staging.
