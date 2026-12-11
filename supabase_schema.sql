@@ -16,11 +16,15 @@ CREATE TABLE IF NOT EXISTS public.users (
   id BIGSERIAL PRIMARY KEY,
   name TEXT NOT NULL,
   email TEXT NOT NULL UNIQUE,
-  password TEXT NOT NULL DEFAULT '123456',
+  -- No default password, ever. Every insert must supply a scrypt hash
+  -- (see lib/password.ts) or a random unguessable hash for OAuth accounts.
+  password TEXT NOT NULL,
   phone TEXT,
   plan TEXT NOT NULL DEFAULT 'free' CHECK (plan IN ('free', 'monthly', 'semi-annual', 'annual', 'lifetime')),
   status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'expired', 'pending', 'suspended')),
   is_admin BOOLEAN NOT NULL DEFAULT false,
+  -- Bumped to invalidate all outstanding session cookies (lib/session.ts).
+  session_version BIGINT NOT NULL DEFAULT 0,
   expires_at TIMESTAMPTZ,
   device_id TEXT,
   is_blocked SMALLINT NOT NULL DEFAULT 0,
@@ -28,7 +32,9 @@ CREATE TABLE IF NOT EXISTS public.users (
 );
 
 -- Ensure columns exist in case table was previously created
-ALTER TABLE public.users ADD COLUMN IF NOT EXISTS password TEXT DEFAULT '123456';
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS password TEXT;
+ALTER TABLE public.users ALTER COLUMN password DROP DEFAULT;
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS session_version BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE public.users ADD COLUMN IF NOT EXISTS is_admin BOOLEAN DEFAULT false;
 ALTER TABLE public.users ADD COLUMN IF NOT EXISTS is_blocked SMALLINT DEFAULT 0;
 ALTER TABLE public.users ADD COLUMN IF NOT EXISTS phone TEXT;
@@ -68,7 +74,8 @@ CREATE TABLE IF NOT EXISTS public.transactions (
   account_id BIGINT NOT NULL REFERENCES public.accounts(id) ON DELETE RESTRICT,
   to_account_id BIGINT REFERENCES public.accounts(id) ON DELETE RESTRICT,
   date DATE NOT NULL DEFAULT CURRENT_DATE,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
+  created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
+  CONSTRAINT transactions_amount_positive CHECK (amount > 0)
 );
 
 -- 6. User Settings Table (إعدادات المستخدم الخاصة: الراتب، قواعد العمولة، رمز العملة)
@@ -91,7 +98,9 @@ CREATE TABLE IF NOT EXISTS public.debts (
   paid_amount BIGINT NOT NULL DEFAULT 0, -- Stored in piastres
   due_date DATE,
   status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'paid')),
-  created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
+  created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
+  CONSTRAINT debts_amount_positive CHECK (amount > 0),
+  CONSTRAINT debts_paid_nonnegative CHECK (paid_amount >= 0)
 );
 
 -- 8. Savings Goals Table (أهداف التوفير وصندوق الطوارئ للمستخدم)
@@ -103,7 +112,9 @@ CREATE TABLE IF NOT EXISTS public.savings_goals (
   current_amount BIGINT NOT NULL DEFAULT 0, -- in piastres
   target_date DATE,
   icon TEXT DEFAULT 'Target',
-  created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
+  created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
+  CONSTRAINT savings_goals_target_positive CHECK (target_amount > 0),
+  CONSTRAINT savings_goals_current_nonnegative CHECK (current_amount >= 0)
 );
 
 -- 9. Category Budgets Table (ميزانيات الفئات الشهرية للمستخدم)
@@ -113,7 +124,8 @@ CREATE TABLE IF NOT EXISTS public.category_budgets (
   category TEXT NOT NULL,
   monthly_limit BIGINT NOT NULL, -- in piastres
   created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
-  CONSTRAINT category_budgets_user_cat_unique UNIQUE(user_id, category)
+  CONSTRAINT category_budgets_user_cat_unique UNIQUE(user_id, category),
+  CONSTRAINT category_budgets_limit_positive CHECK (monthly_limit > 0)
 );
 
 -- 10. Recurring Bills Table (الفواتير المتكررة والتنبيهات)
@@ -133,7 +145,8 @@ CREATE TABLE IF NOT EXISTS public.recurring_bills (
   notes TEXT,
   is_active BOOLEAN NOT NULL DEFAULT true,
   created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
+  CONSTRAINT recurring_bills_amount_positive CHECK (amount > 0)
 );
 
 CREATE INDEX IF NOT EXISTS idx_recurring_bills_user_due ON public.recurring_bills(user_id, next_due_date) WHERE is_active;
@@ -178,7 +191,8 @@ CREATE TABLE IF NOT EXISTS public.subscription_requests (
   receipt_image TEXT,
   status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
   reviewed_at TIMESTAMPTZ,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
+  created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
+  CONSTRAINT subscription_requests_amount_positive CHECK (amount_paid > 0)
 );
 
 -- 14. Marketing Leads Table (قائمة الإشعارات وقائمة الإطلاق التسويقية)
@@ -201,6 +215,43 @@ CREATE TABLE IF NOT EXISTS public.user_marketing_profiles (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
   created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
 );
+
+-- =========================================================
+-- Amount integrity checks for pre-existing databases
+-- (fresh installs already get these from the CREATE TABLEs above).
+-- NOTE: on a database that already contains violating rows (zero/negative
+-- amounts from the old unit-guessing bug), run this file's cleanup first —
+-- finding those rows is part of the P0.2 data audit, do not force it here.
+-- accounts.opening_balance intentionally has NO positivity check: a credit
+-- account may legitimately open negative.
+-- =========================================================
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'transactions_amount_positive') THEN
+    ALTER TABLE public.transactions ADD CONSTRAINT transactions_amount_positive CHECK (amount > 0);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'debts_amount_positive') THEN
+    ALTER TABLE public.debts ADD CONSTRAINT debts_amount_positive CHECK (amount > 0);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'debts_paid_nonnegative') THEN
+    ALTER TABLE public.debts ADD CONSTRAINT debts_paid_nonnegative CHECK (paid_amount >= 0);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'savings_goals_target_positive') THEN
+    ALTER TABLE public.savings_goals ADD CONSTRAINT savings_goals_target_positive CHECK (target_amount > 0);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'savings_goals_current_nonnegative') THEN
+    ALTER TABLE public.savings_goals ADD CONSTRAINT savings_goals_current_nonnegative CHECK (current_amount >= 0);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'category_budgets_limit_positive') THEN
+    ALTER TABLE public.category_budgets ADD CONSTRAINT category_budgets_limit_positive CHECK (monthly_limit > 0);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'recurring_bills_amount_positive') THEN
+    ALTER TABLE public.recurring_bills ADD CONSTRAINT recurring_bills_amount_positive CHECK (amount > 0);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'subscription_requests_amount_positive') THEN
+    ALTER TABLE public.subscription_requests ADD CONSTRAINT subscription_requests_amount_positive CHECK (amount_paid > 0);
+  END IF;
+END $$;
 
 -- =========================================================
 -- Performance Indexes
@@ -287,45 +338,10 @@ VALUES
   ('free_ai_daily_limit', '15', 'الحد الأقصى لرسائل الذكاء الاصطناعي اليومية للمستخدم المجاني')
 ON CONFLICT (key) DO NOTHING;
 
--- Super Admin User (User 1)
-INSERT INTO public.users (id, name, email, password, phone, plan, status, is_admin, expires_at)
-VALUES
-  (1, 'المدير العام والمالك (Super Admin)', 'admin@fintech.eg', 'admin123', '01099887766', 'lifetime', 'active', true, now() + interval '3650 days')
-ON CONFLICT (id) DO UPDATE SET is_admin = excluded.is_admin;
-
--- Default Accounts for Super Admin
-INSERT INTO public.accounts (user_id, name, opening_balance)
-VALUES
-  (1, 'الكاش', 50000),
-  (1, 'البنك', 100000),
-  (1, 'فودافون كاش', 25000)
-ON CONFLICT (user_id, name) DO NOTHING;
-
--- Default Categories for Super Admin
-INSERT INTO public.categories (user_id, name, type, icon)
-VALUES
-  (1, 'طعام ومشروبات', 'expense', 'Utensils'),
-  (1, 'سجائر', 'expense', 'Cigarette'),
-  (1, 'مواصلات وبنزين', 'expense', 'Car'),
-  (1, 'فواتير والتزامات', 'expense', 'Receipt'),
-  (1, 'تسوق ومشتريات', 'expense', 'ShoppingBag'),
-  (1, 'صحة وعلاج', 'expense', 'HeartPulse'),
-  (1, 'ترفيه وخروجات', 'expense', 'Smile'),
-  (1, 'أخرى', 'expense', 'MoreHorizontal'),
-  (1, 'عمولة', 'income', 'Percent'),
-  (1, 'مرتب', 'income', 'Briefcase'),
-  (1, 'دخل إضافي', 'income', 'DollarSign')
-ON CONFLICT (user_id, name, type) DO NOTHING;
-
--- Default Settings for Super Admin
-INSERT INTO public.settings (user_id, key, value)
-VALUES
-  (1, 'commission_shop_cut', '10'),
-  (1, 'commission_user_cut', '50'),
-  (1, 'monthly_salary', '15000'),
-  (1, 'currency_symbol', 'ج.م'),
-  (1, 'current_role', 'admin')
-ON CONFLICT (user_id, key) DO NOTHING;
+-- NOTE: no admin user is seeded here anymore. Create the first admin
+-- manually, once, from supabase/seed.example.sql with a freshly generated
+-- scrypt password hash. A hardcoded known password in this file would be a
+-- permanent backdoor on every fresh deploy.
 
 -- 20. Knowledge Base (قاعدة معرفة المساعد — RAG ببحث Postgres النصي المجاني)
 CREATE TABLE IF NOT EXISTS public.knowledge_docs (
