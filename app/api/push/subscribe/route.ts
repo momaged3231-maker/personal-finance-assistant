@@ -4,9 +4,8 @@ import { savePushSubscription, removePushSubscription, isPushConfigured } from "
 
 export async function GET() {
   try {
-    let userId: number;
     try {
-      userId = await requireActiveUserId();
+      await requireActiveUserId();
     } catch (e) {
       if (e instanceof Response) return e;
       throw e;

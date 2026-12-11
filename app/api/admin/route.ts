@@ -24,7 +24,9 @@ export async function GET() {
     const rawUsers = await getAdminUsers();
     // Never ship password hashes (or session internals) to the browser.
     const users = (rawUsers as Array<Record<string, unknown>>).map((u) => {
-      const { password: _password, session_version: _sv, ...safe } = u;
+      const safe = { ...u };
+      delete safe.password;
+      delete safe.session_version;
       return safe;
     });
     const blockedDevices = await getBlockedDevices();
