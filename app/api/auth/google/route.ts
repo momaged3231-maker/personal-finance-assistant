@@ -9,13 +9,6 @@ import { hashPassword } from "@/lib/password";
 import { isRateLimited } from "@/lib/rate-limit";
 import { provisionNewTenant, upsertMarketingLead } from "@/lib/onboarding";
 
-const PLAN_DAYS: Record<string, number> = {
-  annual: 365,
-  "semi-annual": 180,
-  monthly: 30,
-  free: 30,
-};
-
 export async function POST(req: NextRequest) {
   try {
     const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
@@ -31,7 +24,8 @@ export async function POST(req: NextRequest) {
     }
 
     const accessToken = String(body.accessToken || "");
-    const plan = String(body.plan || "monthly");
+    // Client-selected plan is intentionally ignored: signup starts free,
+    // paid plans activate only after confirmed payment (see auth register).
 
     if (!accessToken) {
       return NextResponse.json({ error: "بيانات غير صالحة" }, { status: 400 });
@@ -47,11 +41,6 @@ export async function POST(req: NextRequest) {
     }
 
     const verifiedEmail = tokenResult.user.email.toLowerCase();
-
-    const now = new Date();
-    const expiresAt = new Date(
-      now.getTime() + (PLAN_DAYS[plan] ?? 30) * 24 * 60 * 60 * 1000
-    ).toISOString();
 
     const meta = tokenResult.user.user_metadata || {};
     const googleName =
@@ -70,9 +59,9 @@ export async function POST(req: NextRequest) {
           // random unguessable secret so password login always fails for them.
           password: hashPassword(randomBytes(32).toString("hex")),
           phone: null,
-          plan,
+          plan: "free",
           status: "active",
-          expires_at: expiresAt,
+          expires_at: null,
           is_admin: false,
         })
         .select()

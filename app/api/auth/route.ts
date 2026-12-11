@@ -134,11 +134,11 @@ export async function POST(req: NextRequest) {
       }
 
       const client = requireSupabase();
-      const now = new Date();
-      const planType = plan || "monthly";
-      const days = planType === "annual" ? 365 : planType === "semi-annual" ? 180 : 30;
-      const expiresAt = new Date(now.getTime() + days * 24 * 60 * 60 * 1000).toISOString();
-
+      // Subscription integrity: self-serve signup NEVER grants a paid plan.
+      // The client-selected plan is ignored; every new account starts free.
+      // Paid plans are activated only after confirmed payment (admin sets
+      // plan/status/expires_at, or a future payment webhook does).
+      void plan;
       const { data: newUser, error } = await client
         .from("users")
         .insert({
@@ -146,9 +146,9 @@ export async function POST(req: NextRequest) {
           email: email.trim().toLowerCase(),
           password: hashPassword(password),
           phone: phone || null,
-          plan: planType,
+          plan: "free",
           status: "active",
-          expires_at: expiresAt,
+          expires_at: null,
           is_admin: false,
         })
         .select()

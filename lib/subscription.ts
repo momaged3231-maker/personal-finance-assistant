@@ -59,6 +59,27 @@ export function evaluateUserAccess(
  * (free, pending payment, expired date, suspended) falls back to free tier.
  * Used for AI daily limits.
  */
+export interface AiDailyAllowance {
+  allowed: boolean;
+  /** Free-tier daily limit, or null when a paid plan makes it inapplicable. */
+  limit: number | null;
+}
+
+/**
+ * Daily AI allowance: paid-active users are unlimited; everyone else
+ * (free / pending / expired) is capped at the admin-configured free limit.
+ */
+export function evaluateAiDailyAllowance(args: {
+  paidActive: boolean;
+  usedToday: number;
+  freeLimit: number;
+}): AiDailyAllowance {
+  if (args.paidActive) return { allowed: true, limit: null };
+  const limit = Number.isFinite(args.freeLimit) ? Math.max(0, Math.floor(args.freeLimit)) : 15;
+  const used = Number.isFinite(args.usedToday) ? Math.max(0, Math.floor(args.usedToday)) : 0;
+  return { allowed: used < limit, limit };
+}
+
 export function isPaidPlanActive(user: EntitlementUser, nowMs: number = Date.now()): boolean {
   if (user.status !== "active") return false;
   if (user.is_blocked === 1 || user.is_blocked === true) return false;

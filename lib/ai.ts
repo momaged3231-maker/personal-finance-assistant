@@ -8,6 +8,7 @@ import {
   getExpenseCategoriesBreakdown,
   getSettings,
   getDebts,
+  getSystemSettings,
   getSavingsGoals,
   getCategoryBudgets,
   parseBankNotification,
@@ -23,6 +24,8 @@ import {
   gamEyaPeriodUnitPlural,
 } from "./finance";
 import { getActiveRecurringBills, getUpcomingBills } from "./bills";
+import { getUserById } from "./auth";
+import { evaluateAiDailyAllowance, isPaidPlanActive } from "./subscription";
 import { searchKnowledge } from "./knowledge";
 import {
   ParsedAction,
@@ -187,6 +190,50 @@ export async function getConversationHistory(userId = 1, limit = 20): Promise<Ai
     .limit(limit);
   if (error) throw error;
   return ((data || []) as AiMessageRow[]).reverse();
+}
+
+export interface AiDailyLimitResult {
+  allowed: boolean;
+  /** Free-tier limit applied today, or null for paid-active users. */
+  limit: number | null;
+  usedToday: number;
+  paidActive: boolean;
+}
+
+/**
+ * Enforces the admin-configured `free_ai_daily_limit` (system setting,
+ * default 15) for everyone without an active paid plan. Counts today's
+ * user turns in ai_messages (UTC day). Paid-active users are unlimited.
+ */
+export async function checkAiDailyLimit(userId: number): Promise<AiDailyLimitResult> {
+  const user = await getUserById(userId);
+  const paidActive = user ? isPaidPlanActive(user) : false;
+
+  const startOfToday = new Date();
+  startOfToday.setUTCHours(0, 0, 0, 0);
+  const client = requireSupabase();
+  const { count, error } = await client
+    .from("ai_messages")
+    .select("id", { count: "exact", head: true })
+    .eq("user_id", userId)
+    .eq("role", "user")
+    .gte("created_at", startOfToday.toISOString());
+  if (error) throw error;
+
+  const usedToday = count || 0;
+  if (paidActive) return { allowed: true, limit: null, usedToday, paidActive };
+
+  let freeLimit = 15;
+  try {
+    const settings = await getSystemSettings();
+    const parsed = parseInt(settings.free_ai_daily_limit || "", 10);
+    if (Number.isFinite(parsed)) freeLimit = parsed;
+  } catch {
+    // Fall back to the default limit if system settings are unavailable.
+  }
+
+  const allowance = evaluateAiDailyAllowance({ paidActive, usedToday, freeLimit });
+  return { allowed: allowance.allowed, limit: allowance.limit, usedToday, paidActive };
 }
 
 // ------------------------------------------------------------------

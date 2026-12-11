@@ -3,6 +3,7 @@ import { requireActiveUserId } from "@/lib/auth";
 import { isRateLimited } from "@/lib/rate-limit";
 import {
   processAssistantMessage,
+  checkAiDailyLimit,
   getConversationHistory,
   saveAiMessage,
   updateHabitsWithAction,
@@ -286,6 +287,19 @@ export async function POST(req: NextRequest) {
 
     if (!message || typeof message !== "string") {
       return NextResponse.json({ error: "Message is required" }, { status: 400 });
+    }
+
+    // Free-tier daily AI cap (paid-active plans are unlimited).
+    const gate = await checkAiDailyLimit(userId);
+    if (!gate.allowed) {
+      return NextResponse.json(
+        {
+          error: `وصلت لحد رسائل المساعد المجانية النهارده (${gate.limit} رسالة). الخطط المدفوعة ملهاش حد يومي.`,
+          limit: gate.limit,
+          usedToday: gate.usedToday,
+        },
+        { status: 429 }
+      );
     }
 
     const response = await processAssistantMessage(message, userId);

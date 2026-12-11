@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireActiveUserId } from "@/lib/auth";
-import { analyzeReceiptImage, notificationToAction } from "@/lib/ai";
+import { analyzeReceiptImage, checkAiDailyLimit, notificationToAction } from "@/lib/ai";
 import { getAccounts } from "@/lib/finance";
 
 export async function POST(req: NextRequest) {
@@ -35,6 +35,19 @@ export async function POST(req: NextRequest) {
         return NextResponse.json(
           { error: "الصورة كبيرة جداً — جرّب صورة أصغر (معظم الكاميرات شغالة)." },
           { status: 400 }
+        );
+      }
+      // Vision analysis consumes AI quota — enforce the same daily cap
+      // (paste-parsing above is local and stays free/unlimited).
+      const gate = await checkAiDailyLimit(userId);
+      if (!gate.allowed) {
+        return NextResponse.json(
+          {
+            error: `وصلت لحد رسائل المساعد المجانية النهارده (${gate.limit} رسالة). الخطط المدفوعة ملهاش حد يومي.`,
+            limit: gate.limit,
+            usedToday: gate.usedToday,
+          },
+          { status: 429 }
         );
       }
       const result = await analyzeReceiptImage(imageDataUrl, userId);
