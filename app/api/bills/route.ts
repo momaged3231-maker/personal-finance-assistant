@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getActiveUserId } from "@/lib/auth";
+import { requireActiveUserId } from "@/lib/auth";
 import { isRateLimited } from "@/lib/rate-limit";
 import {
   getRecurringBills,
@@ -14,12 +14,12 @@ import {
 
 export async function GET(req: NextRequest) {
   try {
-    const userId = await getActiveUserId();
-    if (!userId) {
-      return NextResponse.json(
-        { error: "غير مصرح - يرجى تسجيل الدخول أولاً", unauthenticated: true },
-        { status: 401 }
-      );
+    let userId: number;
+    try {
+      userId = await requireActiveUserId();
+    } catch (e) {
+      if (e instanceof Response) return e;
+      throw e;
     }
 
     const { searchParams } = new URL(req.url);
@@ -57,12 +57,12 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const userId = await getActiveUserId();
-    if (!userId) {
-      return NextResponse.json(
-        { error: "غير مصرح - يرجى تسجيل الدخول أولاً", unauthenticated: true },
-        { status: 401 }
-      );
+    let userId: number;
+    try {
+      userId = await requireActiveUserId();
+    } catch (e) {
+      if (e instanceof Response) return e;
+      throw e;
     }
 
     if (isRateLimited(`bills-write:${userId}`, 60, 60_000)) {

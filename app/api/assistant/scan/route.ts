@@ -1,16 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getActiveUserId } from "@/lib/auth";
+import { requireActiveUserId } from "@/lib/auth";
 import { analyzeReceiptImage, notificationToAction } from "@/lib/ai";
 import { getAccounts } from "@/lib/finance";
 
 export async function POST(req: NextRequest) {
   try {
-    const userId = await getActiveUserId();
-    if (!userId) {
-      return NextResponse.json(
-        { error: "غير مصرح - يرجى تسجيل الدخول أولاً", unauthenticated: true },
-        { status: 401 }
-      );
+    let userId: number;
+    try {
+      userId = await requireActiveUserId();
+    } catch (e) {
+      if (e instanceof Response) return e;
+      throw e;
     }
 
     const body = await req.json();

@@ -1,5 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getActiveUserId, getUserById, getUserByEmail } from "@/lib/auth";
+import {
+  getActiveUserId,
+  getUserById,
+  getUserByEmail,
+  getSessionVersion,
+  bumpSessionVersion,
+  getBaseSession,
+} from "@/lib/auth";
+import { formatSessionCookieValue, sessionVersionMatches } from "@/lib/session";
 import { requireSupabase } from "@/lib/supabase";
 import { signValue } from "@/lib/cookie-sign";
 import { hashPassword, verifyPassword, isHashedPassword, isWeakPassword } from "@/lib/password";
@@ -89,8 +97,8 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "تم حظر هذا الحساب من دخول النظام. يرجى التواصل مع الإدارة." }, { status: 403 });
       }
 
-      // Set cookie
-      cookieStore.set("finance_user_id", signValue(String(user.id)), {
+      // Set cookie (versioned: server re-checks the version on every request)
+      cookieStore.set("finance_user_id", signValue(formatSessionCookieValue(user.id, getSessionVersion(user))), {
         path: "/",
         httpOnly: true,
         sameSite: "lax",
@@ -168,7 +176,7 @@ export async function POST(req: NextRequest) {
       }).catch(() => {});
 
       // Auto login
-      cookieStore.set("finance_user_id", signValue(String(newUserId)), {
+      cookieStore.set("finance_user_id", signValue(formatSessionCookieValue(newUserId, 0)), {
         path: "/",
         httpOnly: true,
         sameSite: "lax",
@@ -180,15 +188,18 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: true, user: freshUser ? sanitizeUser(freshUser as unknown as Record<string, unknown>) : null });
     }
 
-    // 3. IMPERSONATE (restricted: only the current admin may switch, and only while staying the admin)
+    // 3. IMPERSONATE (restricted: only a valid, non-impersonating admin session)
     if (action === "impersonate") {
       const { targetUserId } = body;
-      const callerId = await getActiveUserId();
-      if (!callerId) {
+      const base = await getBaseSession();
+      if (!base) {
         return NextResponse.json({ error: "غير مصرح", status: "unauthorized" }, { status: 401 });
       }
-      const caller = await getUserById(callerId);
-      if (!caller?.is_admin) {
+      const caller = await getUserById(base.userId);
+      if (
+        !caller?.is_admin ||
+        !sessionVersionMatches(base.version, getSessionVersion(caller))
+      ) {
         return NextResponse.json({ error: "هذا الإجراء متاح للإدارة فقط" }, { status: 403 });
       }
 
@@ -213,8 +224,11 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: true });
     }
 
-    // 5. LOGOUT
+    // 5. LOGOUT — also bumps the session version so this cookie (and any
+    //    copied/stolen copy of it, on any device) stops working immediately.
     if (action === "logout") {
+      const base = await getBaseSession().catch(() => null);
+      if (base) await bumpSessionVersion(base.userId);
       cookieStore.delete("finance_user_id");
       cookieStore.delete("finance_impersonate_user_id");
       return NextResponse.json({ success: true });
@@ -290,7 +304,13 @@ export async function POST(req: NextRequest) {
       const { error } = await client.from("users").update({ password: hashPassword(password) }).eq("id", user.id);
       if (error) throw error;
 
-      cookieStore.set("finance_user_id", signValue(String(user.id)), {
+      // Invalidate every other session for this account, then issue the fresh
+      // auto-login cookie at the new version (falls back to the current DB
+      // version if the column isn't migrated yet — see bumpSessionVersion).
+      const newVersion = await bumpSessionVersion(user.id);
+      const cookieVersion = newVersion ?? getSessionVersion(user);
+
+      cookieStore.set("finance_user_id", signValue(formatSessionCookieValue(user.id, cookieVersion)), {
         path: "/",
         httpOnly: true,
         sameSite: "lax",

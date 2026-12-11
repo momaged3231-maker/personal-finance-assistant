@@ -95,6 +95,8 @@ export interface UserRecord {
   plan: "free" | "monthly" | "semi-annual" | "annual" | "lifetime";
   status: "active" | "expired" | "pending" | "suspended";
   is_admin?: boolean | number;
+  /** Bumped to invalidate all outstanding session cookies (see lib/session.ts). */
+  session_version?: number;
   expires_at?: string;
   device_id?: string;
   is_blocked: number;

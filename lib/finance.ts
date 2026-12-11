@@ -1,6 +1,7 @@
 import { requireSupabase } from "./supabase";
 import { hashPassword } from "./password";
 import { assertPiastres } from "./money";
+import { bumpSessionVersion } from "./auth";
 import {
   Account,
   Transaction,
@@ -577,6 +578,9 @@ export async function toggleBlockUser(id: number, isBlocked: boolean, reason = "
   const flag = isBlocked ? 1 : 0;
   const { error } = await client.from("users").update({ is_blocked: flag }).eq("id", id);
   if (error) throw error;
+  // Blocking also kills live sessions immediately (unblocking does not bump:
+  // the user simply logs in again with a fresh cookie).
+  if (isBlocked) await bumpSessionVersion(id);
 
   const { data: user } = await client.from("users").select("device_id").eq("id", id).maybeSingle();
   const deviceId = (user as { device_id?: string } | null)?.device_id;
@@ -1226,6 +1230,8 @@ export async function resetUserPassword(userId: number, newPassword: string): Pr
   const client = requireSupabase();
   const { error } = await client.from("users").update({ password: hashPassword(newPassword) }).eq("id", userId);
   if (error) throw error;
+  // Admin reset must also kill the user's existing sessions.
+  await bumpSessionVersion(userId);
 }
 
 export async function toggleUserAdmin(userId: number, isAdmin: boolean): Promise<void> {

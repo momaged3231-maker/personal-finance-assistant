@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { randomBytes } from "crypto";
 import { cookies } from "next/headers";
-import { getUserByEmail } from "@/lib/auth";
+import { getUserByEmail, getSessionVersion } from "@/lib/auth";
+import { formatSessionCookieValue } from "@/lib/session";
 import { requireSupabase } from "@/lib/supabase";
 import { signValue } from "@/lib/cookie-sign";
 import { hashPassword } from "@/lib/password";
@@ -118,11 +119,17 @@ export async function POST(req: NextRequest) {
     }
 
     const cookieStore = await cookies();
-    cookieStore.set("finance_user_id", signValue(String(user.id)), {
-      path: "/",
-      httpOnly: true,
-      maxAge: 60 * 60 * 24 * 30,
-    });
+    cookieStore.set(
+      "finance_user_id",
+      signValue(formatSessionCookieValue(user.id, getSessionVersion(user))),
+      {
+        path: "/",
+        httpOnly: true,
+        sameSite: "lax",
+        secure: true,
+        maxAge: 60 * 60 * 24 * 30,
+      }
+    );
     cookieStore.delete("finance_impersonate_user_id");
 
     // Persist the Google linkage so the personal-info tab can show it.

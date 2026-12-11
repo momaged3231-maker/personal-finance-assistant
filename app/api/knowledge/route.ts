@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getActiveUserId, isCurrentUserAdmin } from "@/lib/auth";
+import { requireActiveUserId, isCurrentUserAdmin } from "@/lib/auth";
 import { isRateLimited } from "@/lib/rate-limit";
 import {
   ingestKnowledgeDoc,
@@ -22,9 +22,12 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
-    const userId = await getActiveUserId();
-    if (!userId) {
-      return NextResponse.json({ error: "غير مصرح" }, { status: 401 });
+    let userId: number;
+    try {
+      userId = await requireActiveUserId();
+    } catch (e) {
+      if (e instanceof Response) return e;
+      throw e;
     }
     if (!(await isCurrentUserAdmin())) {
       return NextResponse.json({ error: "هذا الإجراء متاح للإدارة فقط" }, { status: 403 });
