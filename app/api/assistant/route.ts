@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getActiveUserId } from "@/lib/auth";
+import { requireActiveUserId } from "@/lib/auth";
 import { isRateLimited } from "@/lib/rate-limit";
 import {
   processAssistantMessage,
+  checkAiDailyLimit,
   getConversationHistory,
   saveAiMessage,
   updateHabitsWithAction,
@@ -46,12 +47,12 @@ function resolveEntity(list: Array<Record<string, unknown>>, action: ParsedActio
 // GET: Load the remembered conversation history for the active user
 export async function GET() {
   try {
-    const userId = await getActiveUserId();
-    if (!userId) {
-      return NextResponse.json(
-        { error: "غير مصرح - يرجى تسجيل الدخول أولاً", unauthenticated: true },
-        { status: 401 }
-      );
+    let userId: number;
+    try {
+      userId = await requireActiveUserId();
+    } catch (e) {
+      if (e instanceof Response) return e;
+      throw e;
     }
     const history = await getConversationHistory(userId, 50);
     return NextResponse.json({ history });
@@ -63,12 +64,12 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
-    const userId = await getActiveUserId();
-    if (!userId) {
-      return NextResponse.json(
-        { error: "غير مصرح - يرجى تسجيل الدخول أولاً", unauthenticated: true },
-        { status: 401 }
-      );
+    let userId: number;
+    try {
+      userId = await requireActiveUserId();
+    } catch (e) {
+      if (e instanceof Response) return e;
+      throw e;
     }
 
     if (isRateLimited(`assistant:${userId}`, 30, 60_000)) {
@@ -288,11 +289,27 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Message is required" }, { status: 400 });
     }
 
+    // Free-tier daily AI cap (paid-active plans are unlimited).
+    const gate = await checkAiDailyLimit(userId);
+    if (!gate.allowed) {
+      return NextResponse.json(
+        {
+          error: `وصلت لحد رسائل المساعد المجانية النهارده (${gate.limit} رسالة). الخطط المدفوعة ملهاش حد يومي.`,
+          limit: gate.limit,
+          usedToday: gate.usedToday,
+        },
+        { status: 429 }
+      );
+    }
+
     const response = await processAssistantMessage(message, userId);
     return NextResponse.json(response);
   } catch (error: unknown) {
     console.error("AI Route Error:", error);
     const msg = error instanceof Error ? error.message : "Error processing message";
+    if (error instanceof RangeError) {
+      return NextResponse.json({ error: msg }, { status: 400 });
+    }
     return NextResponse.json({ error: msg }, { status: 500 });
   }
 }

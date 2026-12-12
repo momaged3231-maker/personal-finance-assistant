@@ -24,7 +24,7 @@ export default function LoginPage() {
   const [showForgot, setShowForgot] = useState(false);
   const [forgotEmail, setForgotEmail] = useState("");
   const [forgotBusy, setForgotBusy] = useState(false);
-  const [forgotDone, setForgotDone] = useState<string | null>(null);
+  const [forgotDone, setForgotDone] = useState(false);
   const [forgotError, setForgotError] = useState<string | null>(null);
 
   async function handleLogin(e?: React.FormEvent) {
@@ -69,9 +69,11 @@ export default function LoginPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "forgot_password", email: forgotEmail }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        setForgotDone(data.resetUrl || null);
+        // The server never returns the reset link — it emails it. Show the
+        // same confirmation regardless of whether the account exists.
+        setForgotDone(true);
       } else {
         setForgotError(data.error || "حصلت مشكلة - جرب تاني");
       }
@@ -143,7 +145,7 @@ export default function LoginPage() {
                 <span
                   onClick={() => {
                     setShowForgot(true);
-                    setForgotDone(null);
+                    setForgotDone(false);
                     setForgotError(null);
                     setForgotEmail(email);
                   }}
@@ -192,17 +194,10 @@ export default function LoginPage() {
                 استعادة كلمة المرور
               </h3>
               {forgotDone ? (
-                <div className="space-y-2">
-                  <p className="text-[11px] text-slate-400 leading-relaxed">
-                    فتح رابط التغيير (صالح لمدة ساعتين). لحد ما يُفعّل المرسل الإلكتروني، الرابط بيظهر هنا:
-                  </p>
-                  <a
-                    href={forgotDone}
-                    className="block rounded-lg bg-blue-500/10 border border-blue-500/30 px-3 py-2 text-[11px] font-bold text-blue-300 break-all text-center hover:bg-blue-500/20 transition"
-                  >
-                    افتح رابط تغيير كلمة المرور
-                  </a>
-                </div>
+                <p className="text-[11px] text-slate-400 leading-relaxed">
+                  لو البريد ده مسجل في صحبي، بعتنا له رابط استعادة كلمة المرور على الإيميل.
+                  الرابط صالح لمدة ساعتين — افحص صندوق الوارد ومجلد الرسائل غير المرغوبة.
+                </p>
               ) : (
                 <form onSubmit={handleForgot} className="space-y-2.5">
                   <input
@@ -215,11 +210,7 @@ export default function LoginPage() {
                     className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-blue-500 text-left"
                   />
                   {forgotError && (
-                    <p className="text-[11px] font-bold text-rose-300">
-                      {forgotError === "محاولات كثيرة جداً. حاول بعد 10 دقائق."
-                        ? forgotError
-                        : "لو الإيميل ده مسجل، هيظهر فيه رابط الاستعادة"}
-                    </p>
+                    <p className="text-[11px] font-bold text-rose-300">{forgotError}</p>
                   )}
                   <div className="flex gap-2">
                     <button

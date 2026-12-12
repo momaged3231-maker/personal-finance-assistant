@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getActiveUserId } from "@/lib/auth";
+import { requireActiveUserId } from "@/lib/auth";
 import { isRateLimited } from "@/lib/rate-limit";
 import {
   getRecurringBills,
@@ -14,12 +14,12 @@ import {
 
 export async function GET(req: NextRequest) {
   try {
-    const userId = await getActiveUserId();
-    if (!userId) {
-      return NextResponse.json(
-        { error: "غير مصرح - يرجى تسجيل الدخول أولاً", unauthenticated: true },
-        { status: 401 }
-      );
+    let userId: number;
+    try {
+      userId = await requireActiveUserId();
+    } catch (e) {
+      if (e instanceof Response) return e;
+      throw e;
     }
 
     const { searchParams } = new URL(req.url);
@@ -57,12 +57,12 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const userId = await getActiveUserId();
-    if (!userId) {
-      return NextResponse.json(
-        { error: "غير مصرح - يرجى تسجيل الدخول أولاً", unauthenticated: true },
-        { status: 401 }
-      );
+    let userId: number;
+    try {
+      userId = await requireActiveUserId();
+    } catch (e) {
+      if (e instanceof Response) return e;
+      throw e;
     }
 
     if (isRateLimited(`bills-write:${userId}`, 60, 60_000)) {
@@ -73,15 +73,17 @@ export async function POST(req: NextRequest) {
     const { action } = body;
 
     if (action === "create") {
-      const { name, amount, category, account_id, frequency, day_of_month, next_due_date, end_date, reminder_days, auto_pay, notes } = body;
-      
-      if (!name || !amount || !next_due_date) {
+      const { name, category, account_id, frequency, day_of_month, next_due_date, end_date, reminder_days, auto_pay, notes } = body;
+      // Canonical: amountEgp (EGP). Legacy `amount` is also EGP (see lib/money.ts).
+      const amountEgp = body.amountEgp ?? body.amount;
+
+      if (!name || amountEgp == null || amountEgp === "" || !next_due_date) {
         return NextResponse.json({ error: "الاسم والمبلغ وتاريخ الاستحقاق مطلوبة" }, { status: 400 });
       }
 
       const bill = await createRecurringBill({
         name,
-        amount: Number(amount),
+        amount: Number(amountEgp),
         category,
         account_id: account_id ? Number(account_id) : null,
         frequency,
@@ -102,7 +104,11 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "معرف الفاتورة مطلوب" }, { status: 400 });
       }
 
-      // Convert numeric fields
+      // Convert numeric fields (amountEgp preferred; legacy amount is EGP)
+      if (updates.amountEgp !== undefined) {
+        updates.amount = updates.amountEgp;
+        delete updates.amountEgp;
+      }
       if (updates.amount !== undefined) updates.amount = Number(updates.amount);
       if (updates.account_id !== undefined) updates.account_id = updates.account_id ? Number(updates.account_id) : null;
       if (updates.day_of_month !== undefined) updates.day_of_month = Number(updates.day_of_month);
@@ -148,6 +154,9 @@ export async function POST(req: NextRequest) {
   } catch (error: unknown) {
     console.error("Bills POST Error:", error);
     const message = error instanceof Error ? error.message : "Error performing operation";
+    if (error instanceof RangeError) {
+      return NextResponse.json({ error: message }, { status: 400 });
+    }
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }

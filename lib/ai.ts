@@ -8,13 +8,13 @@ import {
   getExpenseCategoriesBreakdown,
   getSettings,
   getDebts,
+  getSystemSettings,
   getSavingsGoals,
   getCategoryBudgets,
   parseBankNotification,
   updateSetting,
   getTodayDateString,
   formatEgp,
-  egpToPiastres,
   piastresToEgp,
   gamEyaFreqLabel,
   gamEyaFreqAdvLabel,
@@ -23,6 +23,9 @@ import {
   gamEyaPeriodUnitPlural,
 } from "./finance";
 import { getActiveRecurringBills, getUpcomingBills } from "./bills";
+import { getUserRecordById } from "./user-session";
+import { egpToPiastresStrict } from "./money";
+import { evaluateAiDailyAllowance, isPaidPlanActive } from "./subscription";
 import { searchKnowledge } from "./knowledge";
 import {
   ParsedAction,
@@ -187,6 +190,50 @@ export async function getConversationHistory(userId = 1, limit = 20): Promise<Ai
     .limit(limit);
   if (error) throw error;
   return ((data || []) as AiMessageRow[]).reverse();
+}
+
+export interface AiDailyLimitResult {
+  allowed: boolean;
+  /** Free-tier limit applied today, or null for paid-active users. */
+  limit: number | null;
+  usedToday: number;
+  paidActive: boolean;
+}
+
+/**
+ * Enforces the admin-configured `free_ai_daily_limit` (system setting,
+ * default 15) for everyone without an active paid plan. Counts today's
+ * user turns in ai_messages (UTC day). Paid-active users are unlimited.
+ */
+export async function checkAiDailyLimit(userId: number): Promise<AiDailyLimitResult> {
+  const user = await getUserRecordById(userId);
+  const paidActive = user ? isPaidPlanActive(user) : false;
+
+  const startOfToday = new Date();
+  startOfToday.setUTCHours(0, 0, 0, 0);
+  const client = requireSupabase();
+  const { count, error } = await client
+    .from("ai_messages")
+    .select("id", { count: "exact", head: true })
+    .eq("user_id", userId)
+    .eq("role", "user")
+    .gte("created_at", startOfToday.toISOString());
+  if (error) throw error;
+
+  const usedToday = count || 0;
+  if (paidActive) return { allowed: true, limit: null, usedToday, paidActive };
+
+  let freeLimit = 15;
+  try {
+    const settings = await getSystemSettings();
+    const parsed = parseInt(settings.free_ai_daily_limit || "", 10);
+    if (Number.isFinite(parsed)) freeLimit = parsed;
+  } catch {
+    // Fall back to the default limit if system settings are unavailable.
+  }
+
+  const allowance = evaluateAiDailyAllowance({ paidActive, usedToday, freeLimit });
+  return { allowed: allowance.allowed, limit: allowance.limit, usedToday, paidActive };
 }
 
 // ------------------------------------------------------------------
@@ -801,10 +848,19 @@ function toEgpNum(v: unknown): number {
   return isFinite(n) ? n : 0;
 }
 
+/**
+ * Write-path EGP -> piastres for assistant actions: STRICT (rejects >2dp
+ * instead of rounding the user's money). Display/prompt conversions keep
+ * using piastresToEgp on already-stored integer piastres.
+ */
+function egpToPiastresForAction(egp: number): number {
+  return egpToPiastresStrict(egp);
+}
+
 function buildActionFromRaw(raw: Record<string, unknown>, accounts: Account[]): ParsedAction {
   const type = (String(raw.type || "") || "expense") as ParsedActionType;
   const amountEgp = toEgpNum(raw.amountEgp ?? raw.amount);
-  const amount = egpToPiastres(amountEgp);
+  const amount = egpToPiastresForAction(amountEgp);
   const description = String(raw.description || "").trim() || "عملية";
   let category = String(raw.category || "").trim();
   if (/سوبر|هايبر|ماركت|كارفور|متجر|تسوق|هدوم|ملابس|مشتريات/i.test(category) && !/طعام/.test(category)) {
@@ -844,7 +900,7 @@ function buildActionFromRaw(raw: Record<string, unknown>, accounts: Account[]): 
     debtKind: (["gam_eya", "i_owe", "owed_to_me"].includes(String(raw.debtKind)) ? (String(raw.debtKind) as ParsedAction["debtKind"]) : undefined),
     frequency: validFreq.includes(freq as never) ? (freq as ParsedAction["frequency"]) : undefined,
     dayOfMonth: isFinite(dayOfMonthRaw) && dayOfMonthRaw > 0 ? dayOfMonthRaw : undefined,
-    targetAmount: raw.targetAmountEgp !== undefined ? egpToPiastres(toEgpNum(raw.targetAmountEgp)) : undefined,
+    targetAmount: raw.targetAmountEgp !== undefined ? egpToPiastresForAction(toEgpNum(raw.targetAmountEgp)) : undefined,
     newAmount: type === "transaction_update" ? amount : undefined,
     newCategory: type === "transaction_update" ? category : undefined,
     transactionId: raw.transactionId ? Number(raw.transactionId) : undefined,
@@ -867,6 +923,13 @@ export function parseActionReply(reply: string, accounts: Account[], fallbackTex
     action.confirmationMessage = messageText;
     return { text: messageText, action };
   } catch (e) {
+    if (e instanceof RangeError) {
+      // Strict-money rejection (e.g. model returned 10.005 EGP): never round
+      // silently and never surface the raw ACTION_JSON to the user.
+      return {
+        text: "المبلغ المستخرج غير صالح — لازم يكون بمنزلتين عشريتين على الأكثر. تماماً كما هو مكتوب، بلا تقريب. سجّل العملية يدوياً أو ابعت مبلغاً أدق.",
+      };
+    }
     console.error("Failed to parse action json", e);
     return { text: reply };
   }
@@ -1001,14 +1064,14 @@ export async function handleLocalEgyptianQuery(userPrompt: string, userId = 1): 
       text: "وصلني، جاهز أسجل الجمعية بالتفاصيل دي:",
       action: {
         type: "gam_eya_create",
-        amount: egpToPiastres(pot),
+        amount: egpToPiastresForAction(pot),
         amountEgp: pot,
         description: `جمعية${effectiveName ? `: ${effectiveName}` : ""}`,
         category: "ديون وقروض",
         accountId: cashAcc.id,
         accountName: cashAcc.name,
         personName: effectiveName,
-        monthlyInstallment: egpToPiastres(gamStructure.installment),
+        monthlyInstallment: egpToPiastresForAction(gamStructure.installment),
         totalMonths: gamStructure.months,
         receiptMonth: gamStructure.receiptMonth,
         dayOfMonth: gamStructure.installmentDay,
@@ -1079,7 +1142,7 @@ export async function handleLocalEgyptianQuery(userPrompt: string, userId = 1): 
       if (/بنك|فيزا|البنك/i.test(query)) selectedAcc = bankAcc;
       else if (/فودافون|محفظة/i.test(query)) selectedAcc = vfAcc;
 
-      const piastres = egpToPiastres(amountNum);
+      const piastres = egpToPiastresForAction(amountNum);
 
       return {
         text: `تمام، جاهز أسجل لك المصروف ده:`,
@@ -1119,7 +1182,7 @@ export async function handleLocalEgyptianQuery(userPrompt: string, userId = 1): 
       if (/بنك|فيزا/i.test(query)) selectedAcc = bankAcc;
       else if (/فودافون/i.test(query)) selectedAcc = vfAcc;
 
-      const piastres = egpToPiastres(amountNum);
+      const piastres = egpToPiastresForAction(amountNum);
 
       return {
         text: `تمام، هسجل الإيراد الجديد:`,
@@ -1156,7 +1219,7 @@ export async function handleLocalEgyptianQuery(userPrompt: string, userId = 1): 
         toAcc = vfAcc;
       }
 
-      const piastres = egpToPiastres(amountNum);
+      const piastres = egpToPiastresForAction(amountNum);
 
       return {
         text: `تمام، جاهز أنفذ التحويل المالي:`,
@@ -1286,7 +1349,7 @@ export async function handleLocalEgyptianQuery(userPrompt: string, userId = 1): 
         text: "وصلني، جاهز أسجل الدين:",
         action: {
           type: "debt_create",
-          amount: egpToPiastres(effectiveAmount),
+          amount: egpToPiastresForAction(effectiveAmount),
           amountEgp: effectiveAmount,
           description: desc,
           category: "ديون وقروض",
@@ -1334,12 +1397,12 @@ export async function handleLocalEgyptianQuery(userPrompt: string, userId = 1): 
         text: `تمام، الدين ده باقي منه ${formatEgp(remaining)} — قولي المبلغ اللي هتدفعه.`,
       };
     }
-    const paidAfter = (Number(target.paid_amount) || 0) + egpToPiastres(amountNum);
+    const paidAfter = (Number(target.paid_amount) || 0) + egpToPiastresForAction(amountNum);
     return {
       text: "تمام، هسجل الدفعة دي:",
       action: {
         type: "debt_payment",
-        amount: egpToPiastres(amountNum),
+        amount: egpToPiastresForAction(amountNum),
         amountEgp: amountNum,
         description: String(target.title),
         category: "ديون وقروض",
@@ -1351,7 +1414,7 @@ export async function handleLocalEgyptianQuery(userPrompt: string, userId = 1): 
         confirmationMessage:
           `سداد دين 💳\n` +
           `📝 ${target.title}\n` +
-          `💵 ${amountNum} جنيه (هيتبقى ${formatEgp(Math.max(remaining - egpToPiastres(amountNum), 0))})\n` +
+          `💵 ${amountNum} جنيه (هيتبقى ${formatEgp(Math.max(remaining - egpToPiastresForAction(amountNum), 0))})\n` +
           `تأكيد السداد؟`,
       },
     };
@@ -1413,7 +1476,7 @@ export async function handleLocalEgyptianQuery(userPrompt: string, userId = 1): 
           category: "ادخار",
           accountId: cashAcc.id,
           accountName: cashAcc.name,
-          targetAmount: egpToPiastres(amountNum),
+          targetAmount: egpToPiastresForAction(amountNum),
           requiresConfirmation: true,
           confirmationMessage: `هدف ادخار جديد 🎯\n📝 ${title}\n💵 الهدف: ${amountNum} جنيه\n\nتأكيد إنشاء الهدف؟`,
         },
@@ -1444,7 +1507,7 @@ export async function handleLocalEgyptianQuery(userPrompt: string, userId = 1): 
       text: "تمام، هودّع للهدف:",
       action: {
         type: "savings_deposit",
-        amount: egpToPiastres(amountNum),
+        amount: egpToPiastresForAction(amountNum),
         amountEgp: amountNum,
         description: String(target.title),
         category: "ادخار",
@@ -1499,7 +1562,7 @@ export async function handleLocalEgyptianQuery(userPrompt: string, userId = 1): 
         text: "تمام، هضيف الفاتورة الدورية:",
         action: {
           type: "bill_create",
-          amount: egpToPiastres(amountNum),
+          amount: egpToPiastresForAction(amountNum),
           amountEgp: amountNum,
           description: billName,
           category: "فواتير والتزامات",
@@ -1533,7 +1596,7 @@ export async function handleLocalEgyptianQuery(userPrompt: string, userId = 1): 
         text: "تمام، هحدد الميزانية:",
         action: {
           type: "budget_set",
-          amount: egpToPiastres(amountNum),
+          amount: egpToPiastresForAction(amountNum),
           amountEgp: amountNum,
           description: cat,
           category: cat,
@@ -1682,7 +1745,7 @@ export async function handleLocalEgyptianQuery(userPrompt: string, userId = 1): 
     const amountNum = parseArabicNumber(query);
     if (amountNum && amountNum > 0) {
       const ov = await getObligationsOverview(userId);
-      const amountPiastres = egpToPiastres(amountNum);
+      const amountPiastres = egpToPiastresForAction(amountNum);
       const availableAfterPurchase = ov.available - amountPiastres;
 
       let text =

@@ -14,7 +14,7 @@ import {
   ChevronLeft,
   Loader2,
 } from "lucide-react";
-import { formatEgp, Transaction, Account } from "@/lib/types";
+import { formatEgp, Transaction, Account, getTodayDateString, addDaysToDateString } from "@/lib/types";
 import EditTransactionModal from "@/components/transactions/EditTransactionModal";
 
 interface DayData {
@@ -31,8 +31,7 @@ interface DayData {
 }
 
 export default function DayPage() {
-  const getToday = () => new Date().toISOString().split("T")[0];
-  const [selectedDate, setSelectedDate] = useState(getToday());
+  const [selectedDate, setSelectedDate] = useState(getTodayDateString);
   const [data, setData] = useState<DayData | null>(null);
   const [loading, setLoading] = useState(true);
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
@@ -59,10 +58,7 @@ export default function DayPage() {
   }, [selectedDate, fetchDayData]);
 
   function changeDay(deltaDays: number) {
-    const current = new Date(selectedDate);
-    current.setDate(current.getDate() + deltaDays);
-    const newDateStr = current.toISOString().split("T")[0];
-    setSelectedDate(newDateStr);
+    setSelectedDate(addDaysToDateString(selectedDate, deltaDays));
   }
 
   async function handleDelete(id: number) {
@@ -81,7 +77,7 @@ export default function DayPage() {
     }
   }
 
-  const isToday = selectedDate === getToday();
+  const isToday = selectedDate === getTodayDateString();
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
@@ -123,7 +119,7 @@ export default function DayPage() {
 
           {!isToday && (
             <button
-              onClick={() => setSelectedDate(getToday())}
+              onClick={() => setSelectedDate(getTodayDateString())}
               className="px-3 py-1.5 rounded-xl bg-blue-600/20 border border-blue-500/40 text-blue-400 hover:bg-blue-600/30 text-xs font-bold transition-colors"
             >
               العودة لليوم

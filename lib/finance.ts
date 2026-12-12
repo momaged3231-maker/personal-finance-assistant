@@ -1,5 +1,7 @@
 import { requireSupabase } from "./supabase";
 import { hashPassword } from "./password";
+import { assertPiastres, egpToPiastresStrict } from "./money";
+import { bumpSessionVersion } from "./user-session";
 import {
   Account,
   Transaction,
@@ -251,6 +253,7 @@ export async function createExpense(data: {
   date?: string;
   userId?: number;
 }): Promise<Transaction> {
+  assertPiastres(data.amount);
   const client = requireSupabase();
   const userId = data.userId || 1;
   const now = new Date().toISOString();
@@ -289,6 +292,7 @@ export async function createIncome(data: {
   date?: string;
   userId?: number;
 }): Promise<Transaction> {
+  assertPiastres(data.amount);
   const client = requireSupabase();
   const userId = data.userId || 1;
   const now = new Date().toISOString();
@@ -328,6 +332,7 @@ export async function createTransfer(data: {
   date?: string;
   userId?: number;
 }): Promise<Transaction> {
+  assertPiastres(data.amount);
   if (data.fromAccountId === data.toAccountId) {
     throw new Error("لا يمكن التحويل لنفس الحساب");
   }
@@ -384,6 +389,7 @@ export async function updateTransaction(
     userId?: number;
   }
 ): Promise<Transaction> {
+  assertPiastres(data.amount);
   const client = requireSupabase();
   const category = data.category || "أخرى";
   const userId = data.userId;
@@ -447,6 +453,7 @@ export async function updateSetting(key: string, value: string, userId = 1): Pro
 
 // Account management
 export async function createAccount(data: { name: string; openingBalance: number; userId?: number }): Promise<Account> {
+  assertPiastres(data.openingBalance, { allowZero: true, allowNegative: true, field: "الرصيد الافتتاحي" });
   const client = requireSupabase();
   const userId = data.userId || 1;
   const now = new Date().toISOString();
@@ -465,6 +472,7 @@ export async function createAccount(data: { name: string; openingBalance: number
 }
 
 export async function updateAccount(id: number, data: { name: string; openingBalance: number; userId?: number }): Promise<void> {
+  assertPiastres(data.openingBalance, { allowZero: true, allowNegative: true, field: "الرصيد الافتتاحي" });
   const client = requireSupabase();
   const query = client
     .from("accounts")
@@ -570,6 +578,9 @@ export async function toggleBlockUser(id: number, isBlocked: boolean, reason = "
   const flag = isBlocked ? 1 : 0;
   const { error } = await client.from("users").update({ is_blocked: flag }).eq("id", id);
   if (error) throw error;
+  // Blocking also kills live sessions immediately (unblocking does not bump:
+  // the user simply logs in again with a fresh cookie).
+  if (isBlocked) await bumpSessionVersion(id);
 
   const { data: user } = await client.from("users").select("device_id").eq("id", id).maybeSingle();
   const deviceId = (user as { device_id?: string } | null)?.device_id;
@@ -696,7 +707,7 @@ export function parseBankNotification(text: string) {
 
   return {
     type,
-    amount: egpToPiastres(amountEgp),
+    amount: egpToPiastresStrict(amountEgp),
     amountEgp,
     description,
     category,
@@ -729,6 +740,7 @@ export async function createDebt(data: {
   dueDate?: string;
   userId?: number;
 }) {
+  assertPiastres(data.amount);
   const client = requireSupabase();
   const userId = data.userId || 1;
   const now = new Date().toISOString();
@@ -752,6 +764,7 @@ export async function createDebt(data: {
 }
 
 export async function updateDebtPayment(id: number, paidAmount: number, status?: "pending" | "paid", userId?: number) {
+  assertPiastres(paidAmount, { allowZero: true, field: "المبلغ المسدد" });
   const client = requireSupabase();
   let query = client.from("debts").select("amount").eq("id", id);
   if (userId) query = query.eq("user_id", userId);
@@ -779,6 +792,7 @@ export async function updateDebt(
   },
   userId?: number
 ) {
+  if (data.amount !== undefined) assertPiastres(data.amount);
   const client = requireSupabase();
   const updateObj: Record<string, unknown> = {};
   if (data.type) updateObj.type = data.type;
@@ -965,7 +979,7 @@ export async function createGamEya(data: {
 }): Promise<number> {
   const userId = data.userId || 1;
   const months = Math.max(1, Number(data.totalMonths) || 1);
-  const installment = Number(data.monthlyInstallment) || 0;
+  const installment = assertPiastres(data.monthlyInstallment, { field: "قسط الجمعية" });
   const pot = installment * months;
   const id = await createDebt({
     type: "gam_eya",
@@ -1005,6 +1019,9 @@ export async function updateGamEya(
   },
   userId?: number
 ): Promise<void> {
+  if (data.monthlyInstallment !== undefined) {
+    assertPiastres(data.monthlyInstallment, { field: "قسط الجمعية" });
+  }
   const uid = userId || 1;
   const client = requireSupabase();
   const { data: existing } = await client.from("debts").select("paid_amount").eq("id", id);
@@ -1062,6 +1079,8 @@ export async function createSavingsGoal(data: {
   icon?: string;
   userId?: number;
 }) {
+  assertPiastres(data.targetAmount, { field: "مبلغ الهدف" });
+  assertPiastres(data.currentAmount ?? 0, { allowZero: true, field: "المبلغ الحالي" });
   const client = requireSupabase();
   const userId = data.userId || 1;
   const now = new Date().toISOString();
@@ -1083,6 +1102,7 @@ export async function createSavingsGoal(data: {
 }
 
 export async function depositToSavingsGoal(id: number, amountPiastres: number, userId?: number) {
+  assertPiastres(amountPiastres);
   const client = requireSupabase();
   // Supabase can't do numeric increments via update; fetch-then-set to stay safe & correct.
   let query = client.from("savings_goals").select("current_amount").eq("id", id);
@@ -1150,6 +1170,7 @@ export async function getCategoryBudgets(monthStr?: string, userId = 1) {
 }
 
 export async function setCategoryBudget(category: string, monthlyLimitPiastres: number, userId = 1) {
+  assertPiastres(monthlyLimitPiastres, { field: "حد الميزانية" });
   const client = requireSupabase();
   const now = new Date().toISOString();
   const { error } = await client
@@ -1209,6 +1230,8 @@ export async function resetUserPassword(userId: number, newPassword: string): Pr
   const client = requireSupabase();
   const { error } = await client.from("users").update({ password: hashPassword(newPassword) }).eq("id", userId);
   if (error) throw error;
+  // Admin reset must also kill the user's existing sessions.
+  await bumpSessionVersion(userId);
 }
 
 export async function toggleUserAdmin(userId: number, isAdmin: boolean): Promise<void> {

@@ -13,7 +13,7 @@ import {
   Zap,
   Receipt,
 } from "lucide-react";
-import { formatEgp, piastresToEgp } from "@/lib/types";
+import { formatEgp, piastresToEgp, getTodayDateString } from "@/lib/types";
 
 interface RecurringBill {
   id: number;
@@ -72,7 +72,7 @@ export function BillsManager() {
     account_id: "",
     frequency: "monthly" as RecurringBill['frequency'],
     day_of_month: 1,
-    next_due_date: new Date().toISOString().split("T")[0],
+    next_due_date: getTodayDateString(),
     end_date: "",
     reminder_days: 3,
     auto_pay: false,
@@ -140,7 +140,7 @@ export function BillsManager() {
       account_id: "",
       frequency: "monthly",
       day_of_month: 1,
-      next_due_date: new Date().toISOString().split("T")[0],
+      next_due_date: getTodayDateString(),
       end_date: "",
       reminder_days: 3,
       auto_pay: false,
@@ -160,7 +160,7 @@ export function BillsManager() {
         action: editingBill ? "update" : "create",
         id: editingBill?.id,
         name: formData.name,
-        amount: Number(formData.amount),
+        amountEgp: Number(formData.amount),
         category: formData.category,
         account_id: formData.account_id ? Number(formData.account_id) : null,
         frequency: formData.frequency,

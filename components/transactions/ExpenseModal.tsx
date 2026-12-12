@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { X, ArrowDownRight, Check, Sparkles } from "lucide-react";
+import { getTodayDateString } from "@/lib/types";
 
 interface Account {
   id: number;
@@ -39,9 +40,24 @@ export default function ExpenseModal({
   const [accountId, setAccountId] = useState(
     accounts.find((a) => a.name.includes("كاش"))?.id || accounts[0]?.id || 1
   );
-  const [date, setDate] = useState(new Date().toISOString().split("T")[0]);
+  const [date, setDate] = useState(getTodayDateString);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+
+  // Keep the selected account valid across opens (accounts can be added or
+  // deleted while the modal is closed; the initial useState value goes stale)
+  // and refresh the date to today on each open. Render-phase adjustment
+  // (React-recommended pattern) instead of setState-in-effect.
+  const [wasOpen, setWasOpen] = useState(false);
+  if (isOpen !== wasOpen) {
+    setWasOpen(isOpen);
+    if (isOpen) {
+      if (!accounts.some((a) => a.id === accountId)) {
+        setAccountId(accounts.find((a) => a.name.includes("كاش"))?.id || accounts[0]?.id || 1);
+      }
+      setDate(getTodayDateString());
+    }
+  }
 
   if (!isOpen) return null;
 
@@ -61,7 +77,7 @@ export default function ExpenseModal({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "create_expense",
-          amount: parseFloat(amount),
+          amountEgp: parseFloat(amount),
           description: description.trim() || category,
           category,
           accountId,

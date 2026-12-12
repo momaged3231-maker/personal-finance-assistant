@@ -1,12 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getActiveUserId } from "@/lib/auth";
+import { requireActiveUserId } from "@/lib/auth";
 import { savePushSubscription, removePushSubscription, isPushConfigured } from "@/lib/push";
 
 export async function GET() {
   try {
-    const userId = await getActiveUserId();
-    if (!userId) {
-      return NextResponse.json({ error: "غير مصرح" }, { status: 401 });
+    try {
+      await requireActiveUserId();
+    } catch (e) {
+      if (e instanceof Response) return e;
+      throw e;
     }
     return NextResponse.json({ configured: isPushConfigured(), enabled: true });
   } catch (error: unknown) {
@@ -17,9 +19,12 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
-    const userId = await getActiveUserId();
-    if (!userId) {
-      return NextResponse.json({ error: "غير مصرح - يرجى تسجيل الدخول أولاً", unauthenticated: true }, { status: 401 });
+    let userId: number;
+    try {
+      userId = await requireActiveUserId();
+    } catch (e) {
+      if (e instanceof Response) return e;
+      throw e;
     }
 
     const body = await req.json();
@@ -42,9 +47,12 @@ export async function POST(req: NextRequest) {
 
 export async function DELETE() {
   try {
-    const userId = await getActiveUserId();
-    if (!userId) {
-      return NextResponse.json({ error: "غير مصرح" }, { status: 401 });
+    let userId: number;
+    try {
+      userId = await requireActiveUserId();
+    } catch (e) {
+      if (e instanceof Response) return e;
+      throw e;
     }
     await removePushSubscription(userId);
     return NextResponse.json({ success: true });

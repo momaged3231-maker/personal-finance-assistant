@@ -76,8 +76,8 @@ export default function GoalsPage() {
         body: JSON.stringify({
           action: "create_goal",
           title: formTitle,
-          targetAmount: parseFloat(formTarget),
-          currentAmount: formCurrent ? parseFloat(formCurrent) : 0,
+          targetAmountEgp: parseFloat(formTarget),
+          currentAmountEgp: formCurrent ? parseFloat(formCurrent) : 0,
           targetDate: formDate || undefined,
         }),
       });
@@ -105,7 +105,7 @@ export default function GoalsPage() {
         body: JSON.stringify({
           action: "deposit_goal",
           id: selectedGoal.id,
-          amount: parseFloat(depositAmount),
+          amountEgp: parseFloat(depositAmount),
         }),
       });
 

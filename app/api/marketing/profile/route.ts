@@ -1,13 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getActiveUserId } from "@/lib/auth";
+import { requireActiveUserId } from "@/lib/auth";
 import { requireSupabase } from "@/lib/supabase";
 import { isRateLimited } from "@/lib/rate-limit";
 
 export async function GET() {
   try {
-    const userId = await getActiveUserId();
-    if (!userId) {
-      return NextResponse.json({ error: "غير مصرح" }, { status: 401 });
+    let userId: number;
+    try {
+      userId = await requireActiveUserId();
+    } catch (e) {
+      if (e instanceof Response) return e;
+      throw e;
     }
 
     const client = requireSupabase();
@@ -31,9 +34,12 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
-    const userId = await getActiveUserId();
-    if (!userId) {
-      return NextResponse.json({ error: "غير مصرح" }, { status: 401 });
+    let userId: number;
+    try {
+      userId = await requireActiveUserId();
+    } catch (e) {
+      if (e instanceof Response) return e;
+      throw e;
     }
 
     const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";

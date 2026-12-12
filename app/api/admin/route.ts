@@ -21,7 +21,14 @@ export async function GET() {
       return NextResponse.json({ error: "هذا الإجراء متاح للإدارة فقط" }, { status: 403 });
     }
 
-    const users = await getAdminUsers();
+    const rawUsers = await getAdminUsers();
+    // Never ship password hashes (or session internals) to the browser.
+    const users = (rawUsers as Array<Record<string, unknown>>).map((u) => {
+      const safe = { ...u };
+      delete safe.password;
+      delete safe.session_version;
+      return safe;
+    });
     const blockedDevices = await getBlockedDevices();
     const liveVisitors = await getLiveVisitors();
     const systemSettings = await getSystemSettings();

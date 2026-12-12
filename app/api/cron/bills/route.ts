@@ -2,17 +2,16 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireSupabase } from "@/lib/supabase";
 import { processDailyBills } from "@/lib/bills";
 import { sendDueBillsPush, sendGamEyaDuePush } from "@/lib/push";
+import { isCronAuthorized } from "@/lib/cron-auth";
 
 /**
  * Daily billing cron — invoked by Vercel Cron (vercel.json) at 06:00 UTC.
- * Guarded by the project's CRON_SECRET env (Vercel sends it automatically),
- * with `x-vercel-cron` accepted as a fallback when no secret is configured.
+ * Requires CRON_SECRET: Vercel sends Authorization: Bearer <CRON_SECRET>
+ * automatically. Without the secret configured the endpoint refuses every
+ * request (fail closed — no forgeable header fallbacks).
  */
 export async function GET(req: NextRequest) {
-  const auth = req.headers.get("authorization") || "";
-  const cronHeader = req.headers.get("x-vercel-cron");
-  const secret = process.env.CRON_SECRET;
-  const authorized = secret ? auth === `Bearer ${secret}` : cronHeader === "1";
+  const authorized = isCronAuthorized(req.headers.get("authorization"), process.env.CRON_SECRET);
 
   if (!authorized) {
     return NextResponse.json({ error: "غير مصرح" }, { status: 403 });

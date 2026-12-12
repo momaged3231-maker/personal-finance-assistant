@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getActiveUserId } from "@/lib/auth";
+import { requireActiveUserId } from "@/lib/auth";
 import { isRateLimited } from "@/lib/rate-limit";
 import {
   getAccounts,
@@ -21,7 +21,6 @@ import {
   deleteCategory,
   getFullBackup,
   resetTransactions,
-  egpToPiastres,
   getSettings,
   updateSetting,
   calculateMaintenanceCommission,
@@ -44,27 +43,54 @@ import {
   setCategoryBudget,
   generateWhatsAppSummaryText,
 } from "@/lib/finance";
+import { assertPiastres, egpToPiastresStrict, resolveCommissionPercents, resolvePiastres } from "@/lib/money";
 
 /**
- * Accepts either EGP (default from UI modals) or piastres (from the smart SMS
- * parser / AI action cards) and normalizes to piastres. Values strictly above
- * 1000 are assumed to already be in piastres, mirroring the previous behavior.
+ * Canonical amount contract (see lib/money.ts):
+ * - `*Egp` fields are EGP; `*Piastres` fields are exact integer piastres.
+ * - Legacy `amount`-style fields are EGP (what every UI modal sends).
+ * - `paidAmount` is the ONE documented exception: it has always carried
+ *   total-paid piastres from the debts page. New callers must use
+ *   `paidAmountEgp`; legacy `paidAmount` stays piastres for compatibility.
+ * No value-based unit guessing: 1500 EGP is always 150,000 piastres.
  */
-function toPiastres(amount: unknown, fallback = 0): number {
-  const num = typeof amount === "number" ? amount : Number(amount);
-  if (isNaN(num)) return fallback;
-  if (num > 1000) return Math.round(num);
-  return egpToPiastres(num);
+const AMOUNT_FIELDS = {
+  egpField: "amountEgp",
+  piastresField: "amountPiastres",
+  legacyField: "amount",
+} as const;
+
+function openingBalancePiastres(body: Record<string, unknown>): number {
+  if (body.openingBalanceEgp == null && body.openingBalance == null) return 0;
+  return resolvePiastres(body, {
+    egpField: "openingBalanceEgp",
+    legacyField: "openingBalance",
+    allowZero: true,
+    allowNegative: true,
+  });
+}
+
+function paidAmountPiastres(body: Record<string, unknown>): number {
+  if (body.paidAmountEgp != null) {
+    const piastres = egpToPiastresStrict(body.paidAmountEgp);
+    if (piastres < 0) throw new RangeError("المبلغ لا يمكن أن يكون سالباً");
+    return piastres;
+  }
+  if (body.paidAmount != null) {
+    // Legacy: total paid in piastres (see contract note above).
+    return assertPiastres(body.paidAmount, { allowZero: true, field: "paidAmount" });
+  }
+  throw new RangeError("مبلغ السداد مطلوب");
 }
 
 export async function GET(req: NextRequest) {
   try {
-    const userId = await getActiveUserId();
-    if (!userId) {
-      return NextResponse.json(
-        { error: "غير مصرح - يرجى تسجيل الدخول أولاً", unauthenticated: true },
-        { status: 401 }
-      );
+    let userId: number;
+    try {
+      userId = await requireActiveUserId();
+    } catch (e) {
+      if (e instanceof Response) return e;
+      throw e;
     }
 
     const { searchParams } = new URL(req.url);
@@ -154,12 +180,12 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const userId = await getActiveUserId();
-    if (!userId) {
-      return NextResponse.json(
-        { error: "غير مصرح - يرجى تسجيل الدخول أولاً", unauthenticated: true },
-        { status: 401 }
-      );
+    let userId: number;
+    try {
+      userId = await requireActiveUserId();
+    } catch (e) {
+      if (e instanceof Response) return e;
+      throw e;
     }
 
     if (isRateLimited(`finance-write:${userId}`, 120, 60_000)) {
@@ -170,8 +196,8 @@ export async function POST(req: NextRequest) {
     const { action } = body;
 
     if (action === "create_expense") {
-      const { amount, description, category, accountId, date } = body;
-      const piastres = toPiastres(amount);
+      const { description, category, accountId, date } = body;
+      const piastres = resolvePiastres(body, AMOUNT_FIELDS);
       const transaction = await createExpense({
         amount: piastres,
         description: description || "مصروف",
@@ -184,19 +210,24 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === "create_income") {
-      const { amount, description, category, accountId, date, grossLabor } = body;
+      const { description, category, accountId, date, grossLabor } = body;
 
-      let finalAmount = amount;
       let finalDesc = description;
+      let piastres: number;
 
-      // Automatic commission calculation if grossLabor/grossAmount is supplied
-      if (grossLabor) {
-        const comm = calculateMaintenanceCommission(Number(grossLabor));
-        finalAmount = comm.userCommission;
+      // Automatic commission calculation if grossLabor (EGP) is supplied.
+      // Percentages come from the user's own settings (Settings UI keys),
+      // falling back to the legacy seeded keys, then 10%/50% — they were
+      // previously saved but never read, so every commission used 10/50.
+      if (grossLabor != null && grossLabor !== "") {
+        if (egpToPiastresStrict(grossLabor) <= 0) throw new RangeError("إجمالي الشغل يجب أن يكون أكبر من صفر");
+        const { shopCut, userCut } = resolveCommissionPercents(await getSettings(userId));
+        const comm = calculateMaintenanceCommission(Number(grossLabor), shopCut, userCut);
+        piastres = resolvePiastres({ amountEgp: comm.userCommission }, AMOUNT_FIELDS);
         finalDesc = `${description || "إيراد عمولة"} (إجمالي: ${grossLabor} - عمولة: ${comm.userCommission})`;
+      } else {
+        piastres = resolvePiastres(body, AMOUNT_FIELDS);
       }
-
-      const piastres = toPiastres(finalAmount);
       const transaction = await createIncome({
         amount: piastres,
         description: finalDesc || "دخل",
@@ -209,8 +240,8 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === "create_transfer") {
-      const { amount, description, fromAccountId, toAccountId, date } = body;
-      const piastres = toPiastres(amount);
+      const { description, fromAccountId, toAccountId, date } = body;
+      const piastres = resolvePiastres(body, AMOUNT_FIELDS);
       const transaction = await createTransfer({
         amount: piastres,
         description: description || "تحويل مالي",
@@ -229,8 +260,8 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === "update_transaction") {
-      const { id, amount, description, category, accountId, toAccountId, date } = body;
-      const piastres = toPiastres(amount);
+      const { id, description, category, accountId, toAccountId, date } = body;
+      const piastres = resolvePiastres(body, AMOUNT_FIELDS);
       const transaction = await updateTransaction(Number(id), {
         amount: piastres,
         description: description || "عملية مالية",
@@ -250,15 +281,15 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === "create_account") {
-      const { name, openingBalance } = body;
-      const piastres = toPiastres(openingBalance || 0);
+      const { name } = body;
+      const piastres = openingBalancePiastres(body);
       const acc = await createAccount({ name, openingBalance: piastres, userId });
       return NextResponse.json({ success: true, account: acc });
     }
 
     if (action === "update_account") {
-      const { id, name, openingBalance } = body;
-      const piastres = toPiastres(openingBalance || 0);
+      const { id, name } = body;
+      const piastres = openingBalancePiastres(body);
       await updateAccount(Number(id), { name, openingBalance: piastres, userId });
       return NextResponse.json({ success: true });
     }
@@ -293,8 +324,8 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === "create_debt") {
-      const { type, title, personName, amount, dueDate } = body;
-      const piastres = toPiastres(amount);
+      const { type, title, personName, dueDate } = body;
+      const piastres = resolvePiastres(body, AMOUNT_FIELDS);
       const id = await createDebt({
         type,
         title,
@@ -307,15 +338,18 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === "update_debt_payment") {
-      const { id, paidAmount, status } = body;
-      const piastres = toPiastres(paidAmount);
+      const { id, status } = body;
+      const piastres = paidAmountPiastres(body);
       await updateDebtPayment(Number(id), piastres, status, userId);
       return NextResponse.json({ success: true });
     }
 
     if (action === "update_debt") {
-      const { id, type, title, personName, amount, dueDate } = body;
-      const piastres = amount !== undefined && amount !== null ? toPiastres(amount) : undefined;
+      const { id, type, title, personName, dueDate } = body;
+      const piastres =
+        body.amountEgp != null || body.amountPiastres != null || body.amount != null
+          ? resolvePiastres(body, AMOUNT_FIELDS)
+          : undefined;
       await updateDebt(
         Number(id),
         {
@@ -337,11 +371,14 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === "create_gam_eya") {
-      const { title, personName, monthlyInstallment, totalMonths, receiptMonth, installmentDay, dueDate, installmentsPaid, frequency } = body;
+      const { title, personName, totalMonths, receiptMonth, installmentDay, dueDate, installmentsPaid, frequency } = body;
       const id = await createGamEya({
         title,
         personName,
-        monthlyInstallment: egpToPiastres(monthlyInstallment),
+        monthlyInstallment: resolvePiastres(body, {
+          egpField: "monthlyInstallmentEgp",
+          legacyField: "monthlyInstallment",
+        }),
         totalMonths: Number(totalMonths),
         receiptMonth: receiptMonth ? Number(receiptMonth) : undefined,
         installmentDay: installmentDay ? Number(installmentDay) : undefined,
@@ -354,13 +391,19 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === "update_gam_eya") {
-      const { id, title, personName, monthlyInstallment, totalMonths, receiptMonth, installmentDay, dueDate, installmentsPaid, frequency } = body;
+      const { id, title, personName, totalMonths, receiptMonth, installmentDay, dueDate, installmentsPaid, frequency } = body;
       await updateGamEya(
         Number(id),
         {
           title,
           personName: personName === undefined ? undefined : (personName || null),
-          monthlyInstallment: monthlyInstallment !== undefined && monthlyInstallment !== null ? egpToPiastres(monthlyInstallment) : undefined,
+          monthlyInstallment:
+            body.monthlyInstallmentEgp != null || body.monthlyInstallment != null
+              ? resolvePiastres(body, {
+                  egpField: "monthlyInstallmentEgp",
+                  legacyField: "monthlyInstallment",
+                })
+              : undefined,
           totalMonths: totalMonths !== undefined && totalMonths !== null ? Number(totalMonths) : undefined,
           receiptMonth: receiptMonth !== undefined && receiptMonth !== null ? Number(receiptMonth) : undefined,
           installmentDay: installmentDay !== undefined && installmentDay !== null ? Number(installmentDay) : undefined,
@@ -374,9 +417,19 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === "create_goal") {
-      const { title, targetAmount, currentAmount, targetDate, icon } = body;
-      const targetPiastres = toPiastres(targetAmount);
-      const currentPiastres = currentAmount ? toPiastres(currentAmount) : 0;
+      const { title, targetDate, icon } = body;
+      const targetPiastres = resolvePiastres(body, {
+        egpField: "targetAmountEgp",
+        legacyField: "targetAmount",
+      });
+      const currentPiastres =
+        body.currentAmountEgp != null || body.currentAmount != null
+          ? resolvePiastres(body, {
+              egpField: "currentAmountEgp",
+              legacyField: "currentAmount",
+              allowZero: true,
+            })
+          : 0;
       const id = await createSavingsGoal({
         title,
         targetAmount: targetPiastres,
@@ -389,8 +442,8 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === "deposit_goal") {
-      const { id, amount } = body;
-      const piastres = toPiastres(amount);
+      const { id } = body;
+      const piastres = resolvePiastres(body, AMOUNT_FIELDS);
       await depositToSavingsGoal(Number(id), piastres, userId);
       return NextResponse.json({ success: true });
     }
@@ -402,8 +455,11 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === "set_budget") {
-      const { category, monthlyLimit } = body;
-      const piastres = toPiastres(monthlyLimit);
+      const { category } = body;
+      const piastres = resolvePiastres(body, {
+        egpField: "monthlyLimitEgp",
+        legacyField: "monthlyLimit",
+      });
       await setCategoryBudget(category, piastres, userId);
       return NextResponse.json({ success: true });
     }
@@ -412,6 +468,10 @@ export async function POST(req: NextRequest) {
   } catch (error: unknown) {
     console.error("API POST Error:", error);
     const message = error instanceof Error ? error.message : "Error performing operation";
+    // Validation failures (bad amounts etc.) are client errors, not 500s.
+    if (error instanceof RangeError) {
+      return NextResponse.json({ error: message }, { status: 400 });
+    }
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }

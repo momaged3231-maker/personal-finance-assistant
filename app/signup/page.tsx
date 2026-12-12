@@ -167,6 +167,9 @@ function SignupForm() {
                 <div className="text-[10px] text-slate-400 mt-0.5">1190 ج.م / سنة</div>
               </button>
             </div>
+            <p className="mt-2 text-[10px] leading-relaxed text-slate-500">
+              الحسابات الجديدة تبدأ فوراً بالخطة المجانية. الخطط المدفوعة تُفعّل بعد تأكيد الدفع من الإدارة.
+            </p>
           </div>
 
           <form onSubmit={handleRegister} className="space-y-4">

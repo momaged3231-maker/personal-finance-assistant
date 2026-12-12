@@ -1,10 +1,27 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getActiveUserId, getUserById, getUserByEmail } from "@/lib/auth";
+import {
+  getActiveUserId,
+  getUserById,
+  getUserByEmail,
+  getSessionVersion,
+  bumpSessionVersion,
+  getBaseSession,
+  getImpersonationSession,
+} from "@/lib/auth";
+import { evaluateAdminAccess } from "@/lib/subscription";
+import { consumePasswordReset, SessionVersionColumnMissingError } from "@/lib/user-session";
+import { formatSessionCookieValue, sessionVersionMatches } from "@/lib/session";
 import { requireSupabase } from "@/lib/supabase";
-import { signValue, verifyValue } from "@/lib/cookie-sign";
+import { signValue } from "@/lib/cookie-sign";
 import { hashPassword, verifyPassword, isHashedPassword, isWeakPassword } from "@/lib/password";
 import { isRateLimited } from "@/lib/rate-limit";
 import { provisionNewTenant, upsertMarketingLead } from "@/lib/onboarding";
+import {
+  createPasswordResetToken,
+  parsePasswordResetToken,
+  passwordResetFingerprintMatches,
+} from "@/lib/password-reset";
+import { sendPasswordResetEmail, getAppBaseUrl } from "@/lib/mailer";
 import { cookies } from "next/headers";
 
 export async function GET() {
@@ -32,13 +49,6 @@ function sanitizeUser(user: Record<string, unknown>) {
   const safe = { ...user };
   delete safe.password;
   return safe;
-}
-
-/** Builds a signed one-time reset URL valid for 2 hours. */
-function createResetUrl(email: string): string {
-  const expiresAt = Date.now() + 2 * 60 * 60 * 1000;
-  const token = signValue(`reset:${email}:${expiresAt}`);
-  return `/reset-password?token=${encodeURIComponent(token)}`;
 }
 
 export async function POST(req: NextRequest) {
@@ -90,8 +100,8 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "تم حظر هذا الحساب من دخول النظام. يرجى التواصل مع الإدارة." }, { status: 403 });
       }
 
-      // Set cookie
-      cookieStore.set("finance_user_id", signValue(String(user.id)), {
+      // Set cookie (versioned: server re-checks the version on every request)
+      cookieStore.set("finance_user_id", signValue(formatSessionCookieValue(user.id, getSessionVersion(user))), {
         path: "/",
         httpOnly: true,
         sameSite: "lax",
@@ -127,11 +137,11 @@ export async function POST(req: NextRequest) {
       }
 
       const client = requireSupabase();
-      const now = new Date();
-      const planType = plan || "monthly";
-      const days = planType === "annual" ? 365 : planType === "semi-annual" ? 180 : 30;
-      const expiresAt = new Date(now.getTime() + days * 24 * 60 * 60 * 1000).toISOString();
-
+      // Subscription integrity: self-serve signup NEVER grants a paid plan.
+      // The client-selected plan is ignored; every new account starts free.
+      // Paid plans are activated only after confirmed payment (admin sets
+      // plan/status/expires_at, or a future payment webhook does).
+      void plan;
       const { data: newUser, error } = await client
         .from("users")
         .insert({
@@ -139,9 +149,9 @@ export async function POST(req: NextRequest) {
           email: email.trim().toLowerCase(),
           password: hashPassword(password),
           phone: phone || null,
-          plan: planType,
+          plan: "free",
           status: "active",
-          expires_at: expiresAt,
+          expires_at: null,
           is_admin: false,
         })
         .select()
@@ -169,7 +179,7 @@ export async function POST(req: NextRequest) {
       }).catch(() => {});
 
       // Auto login
-      cookieStore.set("finance_user_id", signValue(String(newUserId)), {
+      cookieStore.set("finance_user_id", signValue(formatSessionCookieValue(newUserId, 0)), {
         path: "/",
         httpOnly: true,
         sameSite: "lax",
@@ -181,15 +191,21 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: true, user: freshUser ? sanitizeUser(freshUser as unknown as Record<string, unknown>) : null });
     }
 
-    // 3. IMPERSONATE (restricted: only the current admin may switch, and only while staying the admin)
+    // 3. IMPERSONATE (restricted: only a valid, non-impersonating admin session)
     if (action === "impersonate") {
       const { targetUserId } = body;
-      const callerId = await getActiveUserId();
-      if (!callerId) {
+      const base = await getBaseSession();
+      if (!base) {
         return NextResponse.json({ error: "غير مصرح", status: "unauthorized" }, { status: 401 });
       }
-      const caller = await getUserById(callerId);
-      if (!caller?.is_admin) {
+      const caller = await getUserById(base.userId);
+      const alreadyImpersonating = Boolean(await getImpersonationSession());
+      if (
+        !evaluateAdminAccess(caller, {
+          isImpersonating: alreadyImpersonating,
+          sessionVersionValid: sessionVersionMatches(base.version, getSessionVersion(caller)),
+        })
+      ) {
         return NextResponse.json({ error: "هذا الإجراء متاح للإدارة فقط" }, { status: 403 });
       }
 
@@ -214,15 +230,20 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: true });
     }
 
-    // 5. LOGOUT
+    // 5. LOGOUT — also bumps the session version so this cookie (and any
+    //    copied/stolen copy of it, on any device) stops working immediately.
     if (action === "logout") {
+      const base = await getBaseSession().catch(() => null);
+      if (base) await bumpSessionVersion(base.userId);
       cookieStore.delete("finance_user_id");
       cookieStore.delete("finance_impersonate_user_id");
       return NextResponse.json({ success: true });
     }
 
-    // 6. FORGOT PASSWORD — issues a signed, time-limited reset token.
-    //    No mailer is wired yet, so the reset link is returned to the client to show.
+    // 6. FORGOT PASSWORD — issues a signed, expiring, single-use reset token
+    //    and emails it. The token/link is NEVER returned to the caller:
+    //    returning it would let anyone who knows an email take over the account.
+    //    Same generic response whether or not the account exists (no enumeration).
     if (action === "forgot_password") {
       const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
       if (isRateLimited(`forgot:${ip}`, 3, 10 * 60 * 1000)) {
@@ -236,47 +257,88 @@ export async function POST(req: NextRequest) {
 
       const cleanEmail = email.trim().toLowerCase();
       const existing = await getUserByEmail(cleanEmail).catch(() => null);
-      const payload = existing ? { resetUrl: createResetUrl(cleanEmail) } : {};
-      // Same response whether or not the account exists (no user enumeration).
-      return NextResponse.json({ success: true, ...payload });
+      if (existing && !existing.is_blocked) {
+        try {
+          const token = createPasswordResetToken(cleanEmail, existing.password || "");
+          const resetUrl = `${getAppBaseUrl()}/reset-password?token=${encodeURIComponent(token)}`;
+          await sendPasswordResetEmail(cleanEmail, resetUrl);
+        } catch (e) {
+          // Fail closed: no email, no token in the response — just log server-side.
+          console.error(
+            "Failed to issue password reset email:",
+            e instanceof Error ? e.message : String(e)
+          );
+        }
+      }
+      return NextResponse.json({
+        success: true,
+        message: "لو البريد ده مسجل، هنبعتله رابط استعادة كلمة المرور.",
+      });
     }
 
-    // 7. RESET PASSWORD — consumes the signed token to set a new password
+    // 7. RESET PASSWORD — consumes the signed token to set a new password.
+    //    The token embeds a fingerprint of the password hash it was issued
+    //    against, so it dies as soon as the password changes (single-use).
     if (action === "reset_password") {
       const { token, password } = body;
       if (!token || typeof token !== "string") {
         return NextResponse.json({ error: "الرابط غير صالح أو منتهي الصلاحية" }, { status: 400 });
       }
-      if (!password || isWeakPassword(password)) {
+      if (
+        typeof password !== "string" ||
+        password.length < 6 ||
+        password.length > 128 ||
+        isWeakPassword(password)
+      ) {
         return NextResponse.json(
-          { error: "كلمة المرور ضعيفة — لازم 6 حروف على الأقل ومفيش أرقام متتالية سهلة" },
+          { error: "كلمة المرور ضعيفة — لازم 6 حروف على الأقل ومفيش كلمات مرور سهلة متوقعة" },
           { status: 400 }
         );
       }
 
-      const raw = verifyValue(token);
-      const parsed = raw?.startsWith("reset:") ? raw : null;
+      const parsed = parsePasswordResetToken(token);
       if (!parsed) {
         return NextResponse.json({ error: "الرابط غير صالح أو منتهي الصلاحية" }, { status: 400 });
       }
 
-      const parts = parsed.split(":");
-      const cleanEmail = parts[1]?.toLowerCase();
-      const expiresAt = Number(parts[2] || 0);
-      if (!cleanEmail || !expiresAt || expiresAt < Date.now()) {
+      const user = await getUserByEmail(parsed.email);
+      if (!user || !passwordResetFingerprintMatches(parsed, user.password || "")) {
         return NextResponse.json({ error: "الرابط غير صالح أو منتهي الصلاحية" }, { status: 400 });
       }
 
-      const user = await getUserByEmail(cleanEmail);
-      if (!user) {
-        return NextResponse.json({ error: "الحساب غير موجود" }, { status: 404 });
+      // Atomic consumption: a single conditional UPDATE changes the password
+      // and bumps session_version only if the row still carries the exact
+      // hash this token was verified against. Two concurrent requests with
+      // the same token cannot both succeed — the loser matches 0 rows.
+      let result;
+      try {
+        result = await consumePasswordReset(
+          user.id,
+          user.password || "",
+          hashPassword(password),
+          getSessionVersion(user)
+        );
+      } catch (e) {
+        if (e instanceof SessionVersionColumnMissingError) {
+          // Fail closed: without users.session_version a reset cannot
+          // invalidate old sessions, so it must not proceed at all.
+          console.error("Password reset refused: users.session_version migration not applied");
+          return NextResponse.json(
+            {
+              error:
+                "استعادة كلمة المرور موقوفة مؤقتاً لأن قاعدة البيانات تحتاج تحديثاً أولاً (users.session_version). طبّق supabase_schema.sql المُحدّث ثم حاول مرة أخرى — كلمة مرورك الحالية لم تتغير.",
+            },
+            { status: 503 }
+          );
+        }
+        throw e;
       }
+      if (!result.consumed) {
+        return NextResponse.json({ error: "الرابط غير صالح أو منتهي الصلاحية" }, { status: 400 });
+      }
+      const cookieVersion = result.sessionVersion;
 
-      const client = requireSupabase();
-      const { error } = await client.from("users").update({ password: hashPassword(password) }).eq("id", user.id);
-      if (error) throw error;
-
-      cookieStore.set("finance_user_id", signValue(String(user.id)), {
+      cookieStore.set("finance_user_id", signValue(formatSessionCookieValue(user.id, cookieVersion)), {
         path: "/",
         httpOnly: true,
         sameSite: "lax",

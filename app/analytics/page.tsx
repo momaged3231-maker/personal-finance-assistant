@@ -83,7 +83,7 @@ export default function AnalyticsPage() {
         body: JSON.stringify({
           action: "set_budget",
           category: selectedCategory,
-          monthlyLimit: parseFloat(budgetLimitInput),
+          monthlyLimitEgp: parseFloat(budgetLimitInput),
         }),
       });
 
