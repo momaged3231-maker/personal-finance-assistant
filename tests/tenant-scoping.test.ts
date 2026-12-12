@@ -62,8 +62,13 @@ test("F4: updateGamEya reads paid_amount scoped by user_id (no cross-tenant read
   assert.ok(idx >= 0);
   const body = finance.slice(idx, idx + 2600);
   assert.equal(
-    body.includes('.select("paid_amount").eq("id", id).eq("user_id", uid)'),
+    body.includes('.select("id, paid_amount").eq("id", id).eq("user_id", uid)'),
     true,
     "updateGamEya paid_amount read must be tenant-scoped"
+  );
+  assert.equal(
+    body.includes("الجمعية غير موجودة"),
+    true,
+    "updateGamEya must abort before any meta write when the debt is not the caller's"
   );
 });

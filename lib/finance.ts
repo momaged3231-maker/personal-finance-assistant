@@ -1040,7 +1040,10 @@ export async function updateGamEya(
   }
   const uid = requireTenantUserId(userId);
   const client = requireSupabase();
-  const { data: existing } = await client.from("debts").select("paid_amount").eq("id", id).eq("user_id", uid);
+  const { data: existing } = await client.from("debts").select("id, paid_amount").eq("id", id).eq("user_id", uid);
+  if (!existing || existing.length === 0) {
+    throw new Error("الجمعية غير موجودة");
+  }
   const currentPaid = Number(((existing || [])[0] as { paid_amount?: number })?.paid_amount || 0);
   const current = await getGamEyaMeta(uid, id);
 
