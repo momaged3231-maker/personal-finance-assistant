@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install (ci)
+        run: npm ci
+
+      - name: Unit tests
+        run: npm test
+
+      - name: TypeScript
+        run: npx tsc --noEmit
+
+      - name: Production build (dummy env — no real credentials)
+        run: npm run build
+        env:
+          COOKIE_SIGNING_SECRET: ci-dummy-signing-secret
+          NEXT_PUBLIC_SUPABASE_URL: https://example.supabase.co
+          NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: dummy
+          SUPABASE_URL: https://example.supabase.co
+          SUPABASE_SERVICE_ROLE_KEY: dummy
+
+      # Lint currently fails on 36 pre-existing errors (pre-P0 baseline:
+      # 36 errors / 58 warnings). Informational until that backlog is burned
+      # down; PRs must not increase it (compare counts on the PR).
+      - name: Lint (informational — pre-existing baseline failures)
+        run: npm run lint
+        continue-on-error: true
