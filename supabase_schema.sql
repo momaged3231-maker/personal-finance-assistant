@@ -313,7 +313,7 @@ CREATE INDEX IF NOT EXISTS idx_marketing_leads_source ON public.marketing_leads(
 -- Computes live balances from opening balances + transactions,
 -- so the app no longer needs N+1 queries for the dashboard.
 -- =========================================================
-CREATE OR REPLACE VIEW public.account_balances AS
+CREATE OR REPLACE VIEW public.account_balances WITH (security_invoker = true) AS
 SELECT
   a.id AS account_id,
   a.user_id,
@@ -416,3 +416,20 @@ CREATE TABLE IF NOT EXISTS public.ai_memory_summaries (
 );
 ALTER TABLE public.ai_memory_summaries ENABLE ROW LEVEL SECURITY;
 CREATE INDEX IF NOT EXISTS idx_ai_memory_summaries_user ON public.ai_memory_summaries(user_id);
+
+-- =========================================================
+-- Final grant lockdown (Tenant Isolation Phase 2 / F1)
+-- Production drift showed anon/authenticated grants re-appearing (objects
+-- created after the mid-file REVOKEs + Supabase default privileges), and the
+-- account_balances view ran as its postgres owner without security_invoker,
+-- exposing all tenants' balances to the publishable key via the Data API.
+-- Re-assert revokes at END of file (covers every object above) and stop
+-- default privileges from re-granting on future objects. The app accesses
+-- data exclusively via service_role (bypasses RLS/grants), so this does not
+-- affect application traffic.
+-- =========================================================
+ALTER VIEW public.account_balances SET (security_invoker = true);
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM anon, authenticated;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM anon, authenticated;

@@ -79,6 +79,19 @@ test("data-audit queries are read-only SELECTs", () => {
   assert.equal(audit.includes("VALIDATE CONSTRAINT"), true);
 });
 
+test("F1: Data-API grants locked down at end of schema + view is security_invoker", () => {
+  assert.equal(schema.includes("security_invoker = true"), true);
+  assert.equal(schema.includes("ALTER VIEW public.account_balances SET (security_invoker = true)"), true);
+  assert.equal(schema.includes("REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated"), true);
+  assert.equal(schema.includes("REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM anon, authenticated"), true);
+  assert.equal(schema.includes("ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated"), true);
+  assert.equal(schema.includes("ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM anon, authenticated"), true);
+  // The lockdown must come AFTER the last table/view creation in the file.
+  const lockdownIdx = schema.indexOf("Final grant lockdown");
+  const lastCreateIdx = schema.lastIndexOf("CREATE TABLE IF NOT EXISTS");
+  assert.ok(lockdownIdx > lastCreateIdx, "grant lockdown must follow all object creation");
+});
+
 test("seed template exists, is placeholder-only, and documents hash generation", () => {
   const seedPath = join(root, "supabase/seed.example.sql");
   assert.equal(existsSync(seedPath), true);
