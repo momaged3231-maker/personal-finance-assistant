@@ -7,6 +7,46 @@ import { dirname, join } from "node:path";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (rel: string) => readFileSync(join(root, rel), "utf8");
 
+test("F3: requireTenantUserId rejects missing/invalid tenant ids, accepts valid", async () => {
+  const { requireTenantUserId } = await import("../lib/user-session");
+  assert.equal(requireTenantUserId(7), 7);
+  for (const bad of [undefined, null, 0, -3, 1.5, NaN] as Array<unknown>) {
+    assert.throws(
+      () => requireTenantUserId(bad as number),
+      (e: unknown) => e instanceof RangeError && /tenant scope/.test((e as Error).message),
+      String(bad)
+    );
+  }
+});
+
+test("F3: tenant-owned lib functions refuse to run without userId (fail closed, no user-1 fallback)", async () => {
+  process.env.SUPABASE_URL = "http://127.0.0.1:9";
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "dummy-staging-key";
+  const finance = await import("../lib/finance");
+  const asUnknown = <T>(fn: T) => fn as unknown as (...args: unknown[]) => Promise<unknown>;
+
+  await assert.rejects(asUnknown(finance.deleteTransaction)(1), /tenant scope/);
+  await assert.rejects(asUnknown(finance.getAccounts)(), /tenant scope/);
+  await assert.rejects(asUnknown(finance.getSettings)(), /tenant scope/);
+  await assert.rejects(asUnknown(finance.updateDebtPayment)(1, 100, undefined), /tenant scope/);
+  await assert.rejects(asUnknown(finance.depositToSavingsGoal)(1, 100), /tenant scope/);
+  await assert.rejects(
+    asUnknown(finance.createExpense)({ amount: 100, description: "x", accountId: 1 }),
+    /tenant scope/
+  );
+});
+
+test("F3 regression: no optional/default userId or conditional scoping remains in finance/ai tenant functions", () => {
+  for (const rel of ["lib/finance.ts", "lib/ai.ts"]) {
+    const src = read(rel);
+    assert.equal(src.includes("userId = 1"), false, rel);
+    assert.equal(src.includes("userId?"), false, rel);
+    assert.equal(src.includes("data.userId || 1"), false, rel);
+    assert.equal(src.includes("if (userId)"), false, rel);
+    assert.equal(src.includes("requireTenantUserId"), true, rel);
+  }
+});
+
 test("F7: advanceRecurringBill requires userId and scopes update/select by user_id", () => {
   const bills = read("lib/bills.ts");
   assert.equal(bills.includes("export async function advanceRecurringBill(bill: RecurringBill, userId: number)"), true);

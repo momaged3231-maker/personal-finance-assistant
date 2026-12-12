@@ -23,7 +23,7 @@ import {
   gamEyaPeriodUnitPlural,
 } from "./finance";
 import { getActiveRecurringBills, getUpcomingBills } from "./bills";
-import { getUserRecordById } from "./user-session";
+import { getUserRecordById, requireTenantUserId } from "./user-session";
 import { egpToPiastresStrict } from "./money";
 import { evaluateAiDailyAllowance, isPaidPlanActive } from "./subscription";
 import { searchKnowledge } from "./knowledge";
@@ -46,7 +46,8 @@ export interface AiProviderConfig {
 // AI provider settings are admin-only: the config is resolved from the admin
 // user's settings so every client's assistant uses the system-wide provider.
 // Falls back to the requesting user's own settings, then env keys, then defaults.
-export async function getAiProviderConfig(userId = 1): Promise<AiProviderConfig> {
+export async function getAiProviderConfig(userId: number): Promise<AiProviderConfig> {
+  userId = requireTenantUserId(userId);
   const client = requireSupabase();
   const { data: adminRow } = await client
     .from("users")
@@ -96,7 +97,8 @@ async function getAiConfigOwnerId(userId: number): Promise<number> {
 
 // Build the provider chain: primary first, then admin-configured fallbacks.
 // Entries without an API key are skipped.
-export async function getProviderChain(userId = 1): Promise<Array<AiProviderConfig>> {
+export async function getProviderChain(userId: number): Promise<Array<AiProviderConfig>> {
+  userId = requireTenantUserId(userId);
   const chain: AiProviderConfig[] = [];
   const primary = await getAiProviderConfig(userId);
   if (primary.apiKey) chain.push(primary);
@@ -179,7 +181,8 @@ export interface AiMessageRow {
 }
 
 // Load the last N conversation messages for a user (oldest → newest)
-export async function getConversationHistory(userId = 1, limit = 20): Promise<AiMessageRow[]> {
+export async function getConversationHistory(userId: number, limit = 20): Promise<AiMessageRow[]> {
+  userId = requireTenantUserId(userId);
   const client = requireSupabase();
   const { data, error } = await client
     .from("ai_messages")
@@ -450,7 +453,8 @@ function firstOfNextMonth(dateStr: string): string {
 }
 
 // Sum of known financial commitments (recurring bills due this month + unpaid debts you owe)
-export async function getObligationsOverview(userId = 1): Promise<ObligationsOverview> {
+export async function getObligationsOverview(userId: number): Promise<ObligationsOverview> {
+  userId = requireTenantUserId(userId);
   const accounts = await getAccounts(userId);
   const totalBalance = accounts.reduce((sum, a) => sum + a.balance, 0);
 
@@ -670,7 +674,8 @@ function parseGamEyaStructure(
 // ------------------------------------------------------------------
 // FEATURE: Budget alerts (category limits crossed / near limit)
 // ------------------------------------------------------------------
-export async function getBudgetAlertsText(userId = 1): Promise<{ text: string; warnings: Array<{ category: string; spent: number; limit: number; percent: number; exceeded: boolean }> }> {
+export async function getBudgetAlertsText(userId: number): Promise<{ text: string; warnings: Array<{ category: string; spent: number; limit: number; percent: number; exceeded: boolean }> }> {
+  userId = requireTenantUserId(userId);
   const budgets = await getCategoryBudgets(undefined, userId);
   const warnings = budgets.filter((b) => b.is_warning || b.is_exceeded).map((b) => ({
     category: b.category,
@@ -693,7 +698,8 @@ export async function getBudgetAlertsText(userId = 1): Promise<{ text: string; w
 // ------------------------------------------------------------------
 // FEATURE: Spending pace forecast ("وتيرة الصرف")
 // ------------------------------------------------------------------
-export async function getSpendingPaceInfo(userId = 1): Promise<string> {
+export async function getSpendingPaceInfo(userId: number): Promise<string> {
+  userId = requireTenantUserId(userId);
   const { day, total } = daysInCurrentMonth();
   const month = await getMonthlySummary(undefined, userId);
   const ov = await getObligationsOverview(userId);
@@ -717,7 +723,8 @@ export async function getSpendingPaceInfo(userId = 1): Promise<string> {
 // ------------------------------------------------------------------
 // FEATURE: Daily smart brief (لمحة ذكية)
 // ------------------------------------------------------------------
-export async function getSmartBrief(userId = 1): Promise<string> {
+export async function getSmartBrief(userId: number): Promise<string> {
+  userId = requireTenantUserId(userId);
   const today = await getDailySummary(undefined, userId);
   const month = await getMonthlySummary(undefined, userId);
   const accounts = await getAccounts(userId);
@@ -830,7 +837,8 @@ export async function updateHabitsWithAction(userId: number, action: ParsedActio
   }
 }
 
-export async function getHabitsText(userId = 1): Promise<string> {
+export async function getHabitsText(userId: number): Promise<string> {
+  userId = requireTenantUserId(userId);
   const store = await readHabitStore(userId);
   const cats = Object.entries(store.categories).sort((a, b) => b[1] - a[1]).slice(0, 4);
   const accs = Object.entries(store.accounts).sort((a, b) => b[1] - a[1]).slice(0, 3);
@@ -938,7 +946,8 @@ export function parseActionReply(reply: string, accounts: Account[], fallbackTex
 // ------------------------------------------------------------------
 // FEATURE: Receipt / notification scanning (vision)
 // ------------------------------------------------------------------
-export async function analyzeReceiptImage(imageDataUrl: string, userId = 1): Promise<AssistantResponse> {
+export async function analyzeReceiptImage(imageDataUrl: string, userId: number): Promise<AssistantResponse> {
+  userId = requireTenantUserId(userId);
   const config = await getAiProviderConfig(userId);
   if (!config.apiKey) {
     throw new Error("الموديل غير مهيأ — حط API key من الإعدادات الأول");
@@ -1016,7 +1025,8 @@ export function notificationToAction(text: string, accounts: Account[]): ParsedA
 }
 
 // Local Egyptian Arabic Parser & Financial Query Engine
-export async function handleLocalEgyptianQuery(userPrompt: string, userId = 1): Promise<AssistantResponse> {
+export async function handleLocalEgyptianQuery(userPrompt: string, userId: number): Promise<AssistantResponse> {
+  userId = requireTenantUserId(userId);
   const rawQuery = userPrompt.trim();
   const query = normalizeArabic(rawQuery);
   const accounts = await getAccounts(userId);
@@ -1813,7 +1823,8 @@ export async function handleLocalEgyptianQuery(userPrompt: string, userId = 1): 
 }
 
 // Full AI Pipeline: Tries OpenAI first if configured, with rich functions; otherwise falls back smoothly to local Egyptian parser
-export async function processAssistantMessage(userPrompt: string, userId = 1): Promise<AssistantResponse> {
+export async function processAssistantMessage(userPrompt: string, userId: number): Promise<AssistantResponse> {
+  userId = requireTenantUserId(userId);
   const config = await getAiProviderConfig(userId);
 
   // Persist the user's message so we can keep a conversation memory
