@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { X, ArrowUpLeft, Check, Calculator, Percent, Briefcase, PlusCircle } from "lucide-react";
-import { calculateCommission } from "@/lib/types";
+import { calculateCommission, getTodayDateString } from "@/lib/types";
 
 interface Account {
   id: number;
@@ -36,9 +36,22 @@ export default function IncomeModal({
   const [accountId, setAccountId] = useState(
     accounts.find((a) => a.name.includes("كاش"))?.id || accounts[0]?.id || 1
   );
-  const [date, setDate] = useState(new Date().toISOString().split("T")[0]);
+  const [date, setDate] = useState(getTodayDateString);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+
+  // Keep the selected account valid across opens and refresh the date
+  // (render-phase adjustment, React-recommended pattern).
+  const [wasOpen, setWasOpen] = useState(false);
+  if (isOpen !== wasOpen) {
+    setWasOpen(isOpen);
+    if (isOpen) {
+      if (!accounts.some((a) => a.id === accountId)) {
+        setAccountId(accounts.find((a) => a.name.includes("كاش"))?.id || accounts[0]?.id || 1);
+      }
+      setDate(getTodayDateString());
+    }
+  }
 
   // Commission calculation state
   const [grossLabor, setGrossLabor] = useState("");

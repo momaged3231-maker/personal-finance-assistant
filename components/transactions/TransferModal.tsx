@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { X, ArrowLeftRight, Check } from "lucide-react";
+import { getTodayDateString } from "@/lib/types";
 
 interface Account {
   id: number;
@@ -30,9 +31,26 @@ export default function TransferModal({
   );
   const [amount, setAmount] = useState("");
   const [description, setDescription] = useState("");
-  const [date, setDate] = useState(new Date().toISOString().split("T")[0]);
+  const [date, setDate] = useState(getTodayDateString);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+
+  // Keep both selections valid across opens (accounts can change while
+  // closed) and refresh the date to today on each open. Render-phase
+  // adjustment (React-recommended pattern) instead of setState-in-effect.
+  const [wasOpen, setWasOpen] = useState(false);
+  if (isOpen !== wasOpen) {
+    setWasOpen(isOpen);
+    if (isOpen) {
+      if (!accounts.some((a) => a.id === fromAccountId)) {
+        setFromAccountId(accounts.find((a) => a.name.includes("كاش"))?.id || accounts[0]?.id || 1);
+      }
+      if (!accounts.some((a) => a.id === toAccountId)) {
+        setToAccountId(accounts.find((a) => a.name.includes("بنك"))?.id || accounts[1]?.id || accounts[0]?.id || 2);
+      }
+      setDate(getTodayDateString());
+    }
+  }
 
   if (!isOpen) return null;
 

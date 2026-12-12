@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { X, Check, Edit3, ArrowUpLeft, ArrowDownRight, ArrowLeftRight } from "lucide-react";
-import { Transaction, Account, piastresToEgp } from "@/lib/types";
+import { Transaction, Account, piastresToEgp, getTodayDateString } from "@/lib/types";
 
 interface EditTransactionModalProps {
   isOpen: boolean;
@@ -47,7 +47,7 @@ export default function EditTransactionModal({
       setCategory(transaction.category || "أخرى");
       setAccountId(transaction.account_id);
       setToAccountId(transaction.to_account_id || undefined);
-      setDate(transaction.date || new Date().toISOString().split("T")[0]);
+      setDate(transaction.date || getTodayDateString());
       setError("");
     }
   }, [transaction]);

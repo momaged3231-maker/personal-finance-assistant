@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Sparkles, MessageSquare, Check, X, ArrowDownRight, ArrowUpRight, Copy, AlertCircle } from "lucide-react";
-import { formatEgp, piastresToEgp, Account } from "@/lib/types";
+import { formatEgp, piastresToEgp, Account, getTodayDateString } from "@/lib/types";
 
 interface SmartParserModalProps {
   isOpen: boolean;
@@ -28,6 +28,16 @@ export default function SmartParserModal({
     accountName: string;
   } | null>(null);
   const [selectedAccountId, setSelectedAccountId] = useState<number>(accounts[0]?.id || 1);
+
+  // Keep the selection valid across opens (accounts can change while
+  // closed). Render-phase adjustment (React-recommended pattern).
+  const [wasOpen, setWasOpen] = useState(false);
+  if (isOpen !== wasOpen) {
+    setWasOpen(isOpen);
+    if (isOpen && !accounts.some((a) => a.id === selectedAccountId)) {
+      setSelectedAccountId(accounts[0]?.id || 1);
+    }
+  }
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
 
@@ -100,7 +110,7 @@ export default function SmartParserModal({
         description: parsedResult.description,
         category: parsedResult.category,
         accountId: selectedAccountId,
-        date: new Date().toISOString().substring(0, 10),
+        date: getTodayDateString(),
       };
 
       if (parsedResult.type === "transfer") {

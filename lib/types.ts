@@ -235,11 +235,23 @@ export function calculateCommission(
 // Backward compatibility alias
 export const calculateMaintenanceCommission = calculateCommission;
 
+/** Format a Date as local YYYY-MM-DD (never UTC-shifted by toISOString). */
+export function formatLocalDateString(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
 // Get today's local date in YYYY-MM-DD
 export function getTodayDateString(): string {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const day = String(now.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+  return formatLocalDateString(new Date());
+}
+
+/** Add (or subtract) days to a YYYY-MM-DD string using local calendar math. */
+export function addDaysToDateString(dateStr: string, days: number): string {
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const date = new Date(y, m - 1, d);
+  date.setDate(date.getDate() + days);
+  return formatLocalDateString(date);
 }
