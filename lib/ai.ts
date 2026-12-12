@@ -43,12 +43,14 @@ export interface AiProviderConfig {
   model: string;
 }
 
-// AI provider settings are admin-only: the config is resolved from the admin
-// user's settings so every client's assistant uses the system-wide provider.
-// Falls back to the requesting user's own settings, then env keys, then defaults.
+// AI provider settings are PLATFORM config (Phase 3 / F5): resolved from
+// system_settings FIRST so they are not owned by whichever tenant row happens
+// to be an admin. The legacy admin-row settings remain as a fallback until
+// platform settings are fully migrated (Providers tab still writes there).
 export async function getAiProviderConfig(userId: number): Promise<AiProviderConfig> {
   userId = requireTenantUserId(userId);
   const client = requireSupabase();
+  const sys = await getSystemSettings().catch(() => ({} as Record<string, string>));
   const { data: adminRow } = await client
     .from("users")
     .select("id")
@@ -57,8 +59,10 @@ export async function getAiProviderConfig(userId: number): Promise<AiProviderCon
     .maybeSingle();
   const configOwnerId = ((adminRow?.id as number | undefined) ?? userId) as number;
   const settings = await getSettings(configOwnerId);
-  const provider = settings.ai_provider || "openai";
+  const provider = sys.ai_provider || settings.ai_provider || "openai";
   const apiKey =
+    sys[`ai_key_${provider}`] ||
+    sys.ai_api_key ||
     settings[`ai_key_${provider}`] ||
     settings.ai_api_key ||
     settings.openai_key ||
@@ -66,9 +70,11 @@ export async function getAiProviderConfig(userId: number): Promise<AiProviderCon
     process.env.OPENAI_API_KEY ||
     "";
   const baseURL =
+    sys.ai_base_url ||
     settings.ai_base_url ||
     (provider === "openrouter" ? "https://openrouter.ai/api/v1" : undefined);
   const model =
+    sys.ai_model ||
     settings.ai_model ||
     (provider === "openrouter" ? "openrouter/auto" : "gpt-4o-mini");
   return { provider, apiKey, baseURL, model };
@@ -103,8 +109,9 @@ export async function getProviderChain(userId: number): Promise<Array<AiProvider
   const primary = await getAiProviderConfig(userId);
   if (primary.apiKey) chain.push(primary);
   try {
+    const sys = await getSystemSettings().catch(() => ({} as Record<string, string>));
     const settings = await getSettings(await getAiConfigOwnerId(userId));
-    const raw = settings.ai_fallbacks;
+    const raw = sys.ai_fallbacks || settings.ai_fallbacks;
     if (raw) {
       const parsed = JSON.parse(raw) as FallbackProvider[];
       for (const fb of Array.isArray(parsed) ? parsed : []) {

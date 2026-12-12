@@ -8,9 +8,14 @@ import {
   getBaseSession,
   getImpersonationSession,
 } from "@/lib/auth";
-import { evaluateAdminAccess } from "@/lib/subscription";
+import { evaluatePlatformAccess, resolvePlatformRole } from "@/lib/subscription";
+import { writeAuditLog } from "@/lib/platform";
 import { consumePasswordReset, SessionVersionColumnMissingError } from "@/lib/user-session";
-import { formatSessionCookieValue, sessionVersionMatches } from "@/lib/session";
+import {
+  formatImpersonationCookieValue,
+  formatSessionCookieValue,
+  sessionVersionMatches,
+} from "@/lib/session";
 import { requireSupabase } from "@/lib/supabase";
 import { signValue } from "@/lib/cookie-sign";
 import { hashPassword, verifyPassword, isHashedPassword, isWeakPassword } from "@/lib/password";
@@ -191,9 +196,19 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: true, user: freshUser ? sanitizeUser(freshUser as unknown as Record<string, unknown>) : null });
     }
 
-    // 3. IMPERSONATE (restricted: only a valid, non-impersonating admin session)
+    // 3. IMPERSONATE (governed: super/support roles only, mandatory reason,
+    //    bounded TTL, audited start — fail closed if auditing fails)
     if (action === "impersonate") {
-      const { targetUserId } = body;
+      const { targetUserId, reason, ttlMinutes } = body;
+      const cleanReason = typeof reason === "string" ? reason.trim() : "";
+      if (cleanReason.length < 3) {
+        return NextResponse.json(
+          { error: "سبب التقمص مطلوب (3 أحرف على الأقل) — يُسجل في سجل التدقيق" },
+          { status: 400 }
+        );
+      }
+      const ttlRaw = Number(ttlMinutes ?? 15);
+      const ttl = Number.isFinite(ttlRaw) ? Math.min(30, Math.max(1, Math.floor(ttlRaw))) : 15;
       const base = await getBaseSession();
       if (!base) {
         return NextResponse.json({ error: "غير مصرح", status: "unauthorized" }, { status: 401 });
@@ -201,7 +216,7 @@ export async function POST(req: NextRequest) {
       const caller = await getUserById(base.userId);
       const alreadyImpersonating = Boolean(await getImpersonationSession());
       if (
-        !evaluateAdminAccess(caller, {
+        !evaluatePlatformAccess(caller, "impersonate", {
           isImpersonating: alreadyImpersonating,
           sessionVersionValid: sessionVersionMatches(base.version, getSessionVersion(caller)),
         })
@@ -213,19 +228,68 @@ export async function POST(req: NextRequest) {
       if (!targetUser) {
         return NextResponse.json({ error: "المستخدم غير موجود" }, { status: 404 });
       }
+      if (targetUser.id === caller!.id) {
+        return NextResponse.json({ error: "لا يمكنك تقمص حسابك أنت" }, { status: 400 });
+      }
 
-      cookieStore.set("finance_impersonate_user_id", signValue(String(targetUser.id)), {
-        path: "/",
-        httpOnly: true,
-        sameSite: "lax",
-        secure: true,
+      const expiresAt = Date.now() + ttl * 60 * 1000;
+      try {
+        await writeAuditLog({
+          actorUserId: caller!.id,
+          actorRole: resolvePlatformRole(caller) as string,
+          action: "impersonation_start",
+          targetTable: "users",
+          targetId: targetUser.id,
+          targetUserId: targetUser.id,
+          reason: cleanReason,
+          afterData: { expiresAt: new Date(expiresAt).toISOString(), ttlMinutes: ttl },
+          ip: req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || null,
+        });
+      } catch (e) {
+        console.error("Impersonation audit failed — refusing to start:", e instanceof Error ? e.message : String(e));
+        return NextResponse.json({ error: "تعذر توثيق جلسة التقمص — أُلغيت العملية" }, { status: 500 });
+      }
+
+      cookieStore.set(
+        "finance_impersonate_user_id",
+        signValue(formatImpersonationCookieValue(targetUser.id, expiresAt)),
+        {
+          path: "/",
+          httpOnly: true,
+          sameSite: "lax",
+          secure: true,
+          maxAge: ttl * 60,
+        }
+      );
+
+      return NextResponse.json({
+        success: true,
+        user: sanitizeUser(targetUser as unknown as Record<string, unknown>),
+        impersonation: { expiresAt: new Date(expiresAt).toISOString(), ttlMinutes: ttl },
       });
-
-      return NextResponse.json({ success: true, user: sanitizeUser(targetUser as unknown as Record<string, unknown>) });
     }
 
-    // 4. EXIT IMPERSONATION
+    // 4. EXIT IMPERSONATION (audited end; exit always proceeds even if audit fails)
     if (action === "exit_impersonate") {
+      const base = await getBaseSession().catch(() => null);
+      const imp = await getImpersonationSession().catch(() => null);
+      if (base && imp) {
+        try {
+          const actor = await getUserById(base.userId);
+          await writeAuditLog({
+            actorUserId: base.userId,
+            actorRole: resolvePlatformRole(actor) || "unknown",
+            action: "impersonation_end",
+            targetTable: "users",
+            targetId: imp.userId,
+            targetUserId: imp.userId,
+            afterData: { expiresAt: new Date(imp.expiresAt).toISOString() },
+            ip: req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || null,
+          });
+        } catch (e) {
+          console.error("Impersonation end audit failed:", e instanceof Error ? e.message : String(e));
+        }
+      }
       cookieStore.delete("finance_impersonate_user_id");
       return NextResponse.json({ success: true });
     }
