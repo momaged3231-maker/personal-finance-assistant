@@ -60,6 +60,23 @@ export function isMissingColumnError(error: StoreError | null | undefined): bool
 }
 
 /**
+ * Thrown when a password reset is attempted against a database that has not
+ * applied the `users.session_version` migration yet. Callers must surface a
+ * clear "run the migration first" error — they must NEVER fall back to a
+ * password-only update, because without the version bump every previously
+ * issued session cookie would remain valid after the reset.
+ */
+export class SessionVersionColumnMissingError extends Error {
+  readonly code = "SESSION_VERSION_COLUMN_MISSING" as const;
+  constructor() {
+    super(
+      "users.session_version column is missing — apply the updated supabase_schema.sql before allowing password resets"
+    );
+    this.name = "SessionVersionColumnMissingError";
+  }
+}
+
+/**
  * Atomically consume a password reset: ONE conditional UPDATE that changes
  * the password hash, bumps session_version, and only matches while the row
  * still carries the exact password hash (and session version) the reset
@@ -70,8 +87,9 @@ export function isMissingColumnError(error: StoreError | null | undefined): bool
  * the hash already changed and consumes nothing. This closes the
  * check-then-act race that a read-verify-write sequence cannot.
  *
- * Pre-migration fallback (no session_version column yet): same CAS on the
- * password hash alone, without the version bump.
+ * Fail-closed on pre-migration databases: if `session_version` does not
+ * exist, this throws SessionVersionColumnMissingError and changes NOTHING
+ * (no weaker password-only path — old sessions must never survive a reset).
  */
 export async function consumePasswordReset(
   userId: number,
@@ -92,20 +110,13 @@ export async function consumePasswordReset(
     .select("id")
     .maybeSingle();
 
-  if (!attempt.error) {
-    return { consumed: Boolean(attempt.data), sessionVersion: attempt.data ? nextVersion : expectedSessionVersion };
+  if (attempt.error) {
+    if (isMissingColumnError(attempt.error)) {
+      throw new SessionVersionColumnMissingError();
+    }
+    throw attempt.error;
   }
-  if (!isMissingColumnError(attempt.error)) throw attempt.error;
-
-  const fallback = await client
-    .from("users")
-    .update({ password: newHash })
-    .eq("id", userId)
-    .eq("password", expectedCurrentHash)
-    .select("id")
-    .maybeSingle();
-  if (fallback.error) throw fallback.error;
-  return { consumed: Boolean(fallback.data), sessionVersion: expectedSessionVersion };
+  return { consumed: Boolean(attempt.data), sessionVersion: attempt.data ? nextVersion : expectedSessionVersion };
 }
 
 export async function bumpSessionVersion(userId: number): Promise<number | null> {

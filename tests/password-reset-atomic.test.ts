@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import {
   consumePasswordReset,
   isMissingColumnError,
+  SessionVersionColumnMissingError,
   type CasBuilder,
   type CasClient,
 } from "../lib/user-session";
@@ -97,15 +98,16 @@ test("reset against an already-changed password consumes nothing", async () => {
   assert.equal(row.password, "scrypt$someone-else$hash");
 });
 
-test("pre-migration fallback (no session_version column) is still atomic on the hash CAS", async () => {
+test("pre-migration database (no session_version column): reset is REFUSED, nothing changes (blocker regression)", async () => {
   const row: FakeRow = { id: 7, password: OLD, session_version: 0 };
   const db = fakeDb(row, { columnMissing: true });
-  const first = await consumePasswordReset(7, OLD, NEW1, 0, db);
-  const second = await consumePasswordReset(7, OLD, NEW2, 0, db);
-  assert.equal(first.consumed, true);
-  assert.equal(first.sessionVersion, 0);
-  assert.equal(second.consumed, false);
-  assert.equal(row.password, NEW1);
+  await assert.rejects(
+    consumePasswordReset(7, OLD, NEW1, 0, db),
+    (e: unknown) => e instanceof SessionVersionColumnMissingError
+  );
+  // Fail closed: password unchanged, so no weaker path lets old sessions live.
+  assert.equal(row.password, OLD);
+  assert.equal(row.session_version, 0);
 });
 
 test("isMissingColumnError classification", () => {
@@ -130,4 +132,6 @@ test("regression: reset route consumes atomically, no unconditional password upd
   const lib = readFileSync(join(root, "lib/user-session.ts"), "utf8");
   assert.equal(lib.includes('eq("password", expectedCurrentHash)'), true);
   assert.equal(lib.includes("session_version: nextVersion"), true);
+  assert.equal(lib.includes("SessionVersionColumnMissingError"), true);
+  assert.equal(route.includes("SessionVersionColumnMissingError"), true);
 });

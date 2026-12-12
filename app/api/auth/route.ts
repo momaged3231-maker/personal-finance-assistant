@@ -9,7 +9,7 @@ import {
   getImpersonationSession,
 } from "@/lib/auth";
 import { evaluateAdminAccess } from "@/lib/subscription";
-import { consumePasswordReset } from "@/lib/user-session";
+import { consumePasswordReset, SessionVersionColumnMissingError } from "@/lib/user-session";
 import { formatSessionCookieValue, sessionVersionMatches } from "@/lib/session";
 import { requireSupabase } from "@/lib/supabase";
 import { signValue } from "@/lib/cookie-sign";
@@ -310,12 +310,29 @@ export async function POST(req: NextRequest) {
       // and bumps session_version only if the row still carries the exact
       // hash this token was verified against. Two concurrent requests with
       // the same token cannot both succeed — the loser matches 0 rows.
-      const result = await consumePasswordReset(
-        user.id,
-        user.password || "",
-        hashPassword(password),
-        getSessionVersion(user)
-      );
+      let result;
+      try {
+        result = await consumePasswordReset(
+          user.id,
+          user.password || "",
+          hashPassword(password),
+          getSessionVersion(user)
+        );
+      } catch (e) {
+        if (e instanceof SessionVersionColumnMissingError) {
+          // Fail closed: without users.session_version a reset cannot
+          // invalidate old sessions, so it must not proceed at all.
+          console.error("Password reset refused: users.session_version migration not applied");
+          return NextResponse.json(
+            {
+              error:
+                "استعادة كلمة المرور موقوفة مؤقتاً لأن قاعدة البيانات تحتاج تحديثاً أولاً (users.session_version). طبّق supabase_schema.sql المُحدّث ثم حاول مرة أخرى — كلمة مرورك الحالية لم تتغير.",
+            },
+            { status: 503 }
+          );
+        }
+        throw e;
+      }
       if (!result.consumed) {
         return NextResponse.json({ error: "الرابط غير صالح أو منتهي الصلاحية" }, { status: 400 });
       }
