@@ -14,6 +14,11 @@ interface IncomeModalProps {
   onClose: () => void;
   accounts: Account[];
   onSuccess: () => void;
+  /** Commission percentages from user settings (defaults: shop 10%, user 50%). */
+  shopCutPercent?: number;
+  userCutPercent?: number;
+  /** User's configured monthly salary (EGP) for the salary quick-fill. */
+  monthlySalary?: number;
 }
 
 export default function IncomeModal({
@@ -21,6 +26,9 @@ export default function IncomeModal({
   onClose,
   accounts,
   onSuccess,
+  shopCutPercent = 10,
+  userCutPercent = 50,
+  monthlySalary,
 }: IncomeModalProps) {
   const [category, setCategory] = useState("عمولة");
   const [amount, setAmount] = useState("");
@@ -46,7 +54,7 @@ export default function IncomeModal({
     if ((category === "عمولة" || category === "صيانة") && grossLabor) {
       const val = parseFloat(grossLabor);
       if (!isNaN(val) && val > 0) {
-        const result = calculateCommission(val, 10, 50);
+        const result = calculateCommission(val, shopCutPercent, userCutPercent);
         setCommDetails(result);
         setAmount(result.userCommission.toString());
       } else {
@@ -55,7 +63,7 @@ export default function IncomeModal({
     } else {
       setCommDetails(null);
     }
-  }, [category, grossLabor]);
+  }, [category, grossLabor, shopCutPercent, userCutPercent]);
 
   if (!isOpen) return null;
 
@@ -157,7 +165,7 @@ export default function IncomeModal({
                 onClick={() => {
                   setCategory("مرتب");
                   setGrossLabor("");
-                  setAmount("12000"); // Default 12,000 monthly
+                  setAmount(monthlySalary && monthlySalary > 0 ? String(monthlySalary) : "12000");
                 }}
                 className={`flex flex-col items-center gap-1.5 p-3 rounded-2xl border text-sm font-bold transition-all ${
                   category === "مرتب"

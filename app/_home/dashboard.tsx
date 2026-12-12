@@ -22,6 +22,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { Account, Transaction, formatEgp } from "@/lib/types";
+import { resolveCommissionPercents } from "@/lib/money";
 
 interface DashboardData {
   accounts: Account[];
@@ -32,6 +33,7 @@ interface DashboardData {
   };
   recentTransactions: Transaction[];
   totalBalance: number;
+  settings?: Record<string, string>;
 }
 
 export default function DashboardPage() {
@@ -239,6 +241,13 @@ export default function DashboardPage() {
         onClose={() => setIsIncomeOpen(false)}
         accounts={data.accounts}
         onSuccess={fetchDashboard}
+        shopCutPercent={resolveCommissionPercents(data.settings || {}).shopCut}
+        userCutPercent={resolveCommissionPercents(data.settings || {}).userCut}
+        monthlySalary={
+          data.settings?.monthly_salary && Number(data.settings.monthly_salary) > 0
+            ? Number(data.settings.monthly_salary)
+            : undefined
+        }
       />
 
       <TransferModal

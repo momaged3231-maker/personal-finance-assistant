@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import {
   egpToPiastresStrict,
   assertPiastres,
+  resolveCommissionPercents,
   resolvePiastres,
 } from "../lib/money";
 
@@ -76,6 +77,42 @@ test("assertPiastres guards internal piastres values", () => {
   assert.throws(() => assertPiastres(1.5), RangeError);
   assert.throws(() => assertPiastres("abc"), RangeError);
   assert.equal(assertPiastres(0, { allowZero: true }), 0);
+});
+
+test("resolveCommissionPercents: UI keys win, legacy seeded keys honored, defaults 10/50", () => {
+  assert.deepEqual(resolveCommissionPercents({}), { shopCut: 10, userCut: 50 });
+  assert.deepEqual(
+    resolveCommissionPercents({ maintenance_shop_cut: "20", maintenance_user_cut: "60" }),
+    { shopCut: 20, userCut: 60 }
+  );
+  assert.deepEqual(
+    resolveCommissionPercents({ commission_shop_cut: "5", commission_user_cut: "70" }),
+    { shopCut: 5, userCut: 70 }
+  );
+  assert.deepEqual(
+    resolveCommissionPercents({
+      maintenance_shop_cut: "33",
+      commission_shop_cut: "5",
+      maintenance_user_cut: "44",
+      commission_user_cut: "70",
+    }),
+    { shopCut: 33, userCut: 44 }
+  );
+});
+
+test("resolveCommissionPercents: invalid or out-of-range values fall back", () => {
+  assert.deepEqual(
+    resolveCommissionPercents({ maintenance_shop_cut: "abc", maintenance_user_cut: "-5" }),
+    { shopCut: 10, userCut: 50 }
+  );
+  assert.deepEqual(
+    resolveCommissionPercents({ maintenance_shop_cut: "150", maintenance_user_cut: "" }),
+    { shopCut: 10, userCut: 50 }
+  );
+  assert.deepEqual(
+    resolveCommissionPercents({ maintenance_shop_cut: "0", maintenance_user_cut: "100" }),
+    { shopCut: 0, userCut: 100 }
+  );
 });
 
 test("regression: finance route has no >1000 heuristic; callers use explicit fields", () => {

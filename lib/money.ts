@@ -56,6 +56,33 @@ export function assertPiastres(
   return num;
 }
 
+export interface CommissionPercents {
+  shopCut: number;
+  userCut: number;
+}
+
+function parsePercent(raw: string | undefined, fallback: number): number {
+  if (raw == null || String(raw).trim() === "") return fallback;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 && n <= 100 ? n : fallback;
+}
+
+/**
+ * Resolve commission percentages from user settings. Keys written by the
+ * Settings UI are `maintenance_shop_cut` / `maintenance_user_cut`; older
+ * seeded rows used `commission_shop_cut` / `commission_user_cut` — both are
+ * honored (UI keys win). Anything missing/out-of-range falls back to the
+ * historical defaults (10% shop deduction, 50% user share).
+ */
+export function resolveCommissionPercents(
+  settings: Record<string, string | undefined>
+): CommissionPercents {
+  return {
+    shopCut: parsePercent(settings.maintenance_shop_cut ?? settings.commission_shop_cut, 10),
+    userCut: parsePercent(settings.maintenance_user_cut ?? settings.commission_user_cut, 50),
+  };
+}
+
 export interface ResolvePiastresOptions {
   /** Explicit EGP field, e.g. "amountEgp". Takes precedence over legacyField. */
   egpField?: string;
