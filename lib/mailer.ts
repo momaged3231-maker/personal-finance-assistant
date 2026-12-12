@@ -31,14 +31,21 @@ function escapeHtml(value: string): string {
     .replaceAll('"', "&quot;");
 }
 
+/** Mask an email for logs: keep only the first local char and the domain. */
+export function maskEmailForLog(email: string): string {
+  const at = email.indexOf("@");
+  if (at <= 0) return "***";
+  return `${email.slice(0, 1)}***${email.slice(at)}`;
+}
+
 export async function sendPasswordResetEmail(to: string, resetUrl: string): Promise<boolean> {
   const apiKey = process.env.RESEND_API_KEY || "";
   const from = process.env.PASSWORD_RESET_FROM || "";
 
   if (!apiKey || !from) {
-    // Deliberately no resetUrl/token in the log — links must never reach logs.
+    // Deliberately no resetUrl/token — and not even the full email — in logs.
     console.error(
-      `Password reset email NOT sent for ${to}: RESEND_API_KEY / PASSWORD_RESET_FROM are not configured`
+      `Password reset email NOT sent for ${maskEmailForLog(to)}: RESEND_API_KEY / PASSWORD_RESET_FROM are not configured`
     );
     return false;
   }

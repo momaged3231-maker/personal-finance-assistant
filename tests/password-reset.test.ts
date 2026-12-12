@@ -14,6 +14,7 @@ import {
   passwordResetFingerprintMatches,
   PASSWORD_RESET_TTL_MS,
 } from "../lib/password-reset";
+import { maskEmailForLog } from "../lib/mailer";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const HASH_A = "scrypt$c2FsdEE=$aGFzaEE=";
@@ -66,9 +67,18 @@ test("reset links/tokens are never written to logs in any environment (regressio
         assert.equal(line.includes("resetUrl"), false, `${rel}: ${line.trim()}`);
         assert.equal(line.includes("${token"), false, `${rel}: ${line.trim()}`);
         assert.equal(line.includes("${resetUrl"), false, `${rel}: ${line.trim()}`);
+        // Full email addresses must not reach logs either (mailer only).
+        assert.equal(line.includes("${to}"), false, `${rel}: ${line.trim()}`);
       }
     }
   }
+});
+
+test("maskEmailForLog hides the local part beyond one character", () => {
+  assert.equal(maskEmailForLog("victim@example.com"), "v***@example.com");
+  assert.equal(maskEmailForLog("a@b.co"), "a***@b.co");
+  assert.equal(maskEmailForLog("not-an-email"), "***");
+  assert.equal(maskEmailForLog(""), "***");
 });
 
 test("auth route never returns a reset link to the caller (regression)", () => {
