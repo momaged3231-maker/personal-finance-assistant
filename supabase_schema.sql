@@ -34,7 +34,23 @@ CREATE TABLE IF NOT EXISTS public.users (
 -- Ensure columns exist in case table was previously created
 ALTER TABLE public.users ADD COLUMN IF NOT EXISTS password TEXT;
 ALTER TABLE public.users ALTER COLUMN password DROP DEFAULT;
-ALTER TABLE public.users ADD COLUMN IF NOT EXISTS session_version BIGINT NOT NULL DEFAULT 0;
+-- One-time session invalidation for pre-migration databases: the first time
+-- this column is added, every existing user starts at version 1, so all
+-- legacy cookies issued before the migration (bare "id" payloads, treated as
+-- version 0 by lib/session.ts) — including any stolen ones — are rejected.
+-- Guarded by the column-existence check: re-running this file is a no-op and
+-- never bumps versions (or logs everyone out) again. Fresh installs already
+-- have the column from CREATE TABLE (DEFAULT 0 for new users) and skip this.
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'session_version'
+  ) THEN
+    ALTER TABLE public.users ADD COLUMN session_version BIGINT NOT NULL DEFAULT 0;
+    UPDATE public.users SET session_version = 1;
+  END IF;
+END $$;
 ALTER TABLE public.users ADD COLUMN IF NOT EXISTS is_admin BOOLEAN DEFAULT false;
 ALTER TABLE public.users ADD COLUMN IF NOT EXISTS is_blocked SMALLINT DEFAULT 0;
 ALTER TABLE public.users ADD COLUMN IF NOT EXISTS phone TEXT;

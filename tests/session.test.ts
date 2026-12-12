@@ -26,6 +26,15 @@ test("legacy numeric cookies parse as version null (=0)", () => {
   assert.equal(sessionVersionMatches(null, undefined), true);
 });
 
+test("post-migration legacy v0 cookies are REJECTED (existing users start at version 1)", () => {
+  // supabase_schema.sql one-time migration sets existing users to 1:
+  assert.equal(sessionVersionMatches(null, 1), false); // stolen pre-migration cookie dies
+  assert.equal(sessionVersionMatches(0, 1), false);
+  assert.equal(sessionVersionMatches(1, 1), true); // fresh login cookie at v1 accepted
+  // New users default to 0 in DB and are issued v0 cookies:
+  assert.equal(sessionVersionMatches(0, 0), true);
+});
+
 test("bumped version invalidates every earlier cookie", () => {
   assert.equal(sessionVersionMatches(0, 1), false);
   assert.equal(sessionVersionMatches(2, 3), false);

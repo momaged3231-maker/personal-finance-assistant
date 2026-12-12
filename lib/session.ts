@@ -4,10 +4,12 @@
  *   new:    "<userId>:<sessionVersion>"   e.g. "42:3"
  *   legacy: "<userId>"                    e.g. "42"  (pre-versioning cookies)
  *
- * Legacy cookies are treated as version 0, which matches a freshly migrated
- * `session_version` DEFAULT 0 — so existing logins survive the deploy, but
- * bumping a user's version (password reset/change, block, logout) instantly
- * kills every outstanding cookie for that user, legacy ones included.
+ * Legacy cookies are treated as version 0. The one-time DB migration starts
+ * every pre-existing user at session_version 1 (see supabase_schema.sql), so
+ * after migrating, ALL pre-migration cookies — including stolen ones — are
+ * rejected and users log in once more. New users default to 0 and get real
+ * cookies at their current version. Bumping a user's version (password
+ * reset/change, block, logout) instantly kills every outstanding cookie.
  */
 
 export interface SessionCookiePayload {

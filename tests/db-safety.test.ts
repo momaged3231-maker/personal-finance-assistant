@@ -16,8 +16,18 @@ test("schema contains no default/demo credentials", () => {
 
 test("schema requires explicit password hashes and tracks session_version", () => {
   assert.equal(schema.includes("session_version BIGINT NOT NULL DEFAULT 0"), true);
-  assert.equal(schema.includes("ADD COLUMN IF NOT EXISTS session_version"), true);
   assert.equal(schema.includes("ALTER COLUMN password DROP DEFAULT"), true);
+});
+
+test("session_version migration is one-time and invalidates pre-migration sessions", () => {
+  // Guarded by column-existence: re-running the schema is a no-op.
+  assert.equal(schema.includes("information_schema.columns"), true);
+  assert.equal(schema.includes("column_name = 'session_version'"), true);
+  // First add on an existing DB: existing users start at 1 (legacy v0 dies).
+  assert.equal(schema.includes("UPDATE public.users SET session_version = 1"), true);
+  // The old unconditional ADD ... IF NOT EXISTS ... DEFAULT 0 (which silently
+  // granted every existing user version 0) must not come back.
+  assert.equal(schema.includes("ADD COLUMN IF NOT EXISTS session_version"), false);
 });
 
 test("schema enforces positive amounts at the database level", () => {
