@@ -147,9 +147,9 @@ knowing); `getAdminUsers` is sanitized at the route (passwords stripped).
 
 ## 5. What "isolated" means today — verdict
 
-- **Through the app's own APIs: isolated.** Session-derived ownership on
-  every route, no client-supplied tenant ids, entity-id IDOR covered by
-  `user_id` filters (modulo F4's internal read).
+- **Through the app's own APIs: not yet certified.** Current route flows
+  appear session-scoped based on code inspection, but tenant isolation is
+  not certified until adversarial A/B integration tests pass (Phase 2).
 - **At the database/Data-API layer: NOT isolated.** F1 must be fixed before
   claiming tenant isolation; F2 breaks it on shared browsers.
 - **Admin plane: powerful but unaudited and undifferentiated** (single
