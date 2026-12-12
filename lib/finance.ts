@@ -1024,7 +1024,7 @@ export async function updateGamEya(
   }
   const uid = userId || 1;
   const client = requireSupabase();
-  const { data: existing } = await client.from("debts").select("paid_amount").eq("id", id);
+  const { data: existing } = await client.from("debts").select("paid_amount").eq("id", id).eq("user_id", uid);
   const currentPaid = Number(((existing || [])[0] as { paid_amount?: number })?.paid_amount || 0);
   const current = await getGamEyaMeta(uid, id);
 
