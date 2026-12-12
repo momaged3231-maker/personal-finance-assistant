@@ -42,6 +42,14 @@ test("flushable selection: logged-out flushes nothing; legacy ownerless entries 
   assert.deepEqual(selectFlushableQueue(entries, "7").map((e) => e.id), [1]);
 });
 
+test("F2 regression: queued mutations store the REAL request URL, never the tenant cache key", () => {
+  const src = readFileSync(join(root, "lib/offline.ts"), "utf8");
+  assert.equal(src.includes("await enqueue(method, requestUrl"), true, "enqueue must receive the real API path+query");
+  assert.equal(src.includes("await enqueue(method, cacheKey"), false, "tenant-namespaced cache key must never be used as the replay URL");
+  assert.equal(src.includes("const requestUrl = offlineCacheKey(full);"), true);
+  assert.equal(src.includes("const cacheKey = offlineCacheKeyForUser(getOfflineUserId(), full);"), true);
+});
+
 test("regression: queue stamps owner, flush filters by current user, logout only clears marker", () => {
   const src = readFileSync(join(root, "lib/offline.ts"), "utf8");
   assert.equal(src.includes("ownerUserId: getOfflineUserId()"), true, "enqueue must stamp the owner");

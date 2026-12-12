@@ -222,6 +222,11 @@ export function installOfflineLayer(): void {
     const method = (init?.method || (typeof input !== "string" && input instanceof Request && input.method) || "GET").toUpperCase();
     const full = url.startsWith("/") ? window.location.origin + url : url;
     const path = new URL(full, window.location.origin).pathname;
+    // THREE distinct values — never conflating them broke queue replay once:
+    //   requestUrl   = real API path+query (what flushSyncQueue must fetch)
+    //   cacheKey     = IndexedDB mirror key, namespaced by tenant (NEVER a URL)
+    //   ownerUserId  = tenant stamped on queued entries at enqueue time
+    const requestUrl = offlineCacheKey(full);
     const cacheKey = offlineCacheKeyForUser(getOfflineUserId(), full);
 
     // Track the active tenant from auth responses so cache/queue stay
@@ -260,7 +265,7 @@ export function installOfflineLayer(): void {
         await tapAuthResponse(res);
         return res;
       } catch {
-        await enqueue(method, cacheKey, init?.body ? String(init.body) : undefined);
+        await enqueue(method, requestUrl, init?.body ? String(init.body) : undefined);
         return Response.json({ queued: true, offline: true }, { status: 201 });
       }
     }
