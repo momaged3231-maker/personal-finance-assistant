@@ -8,9 +8,10 @@
  * - NEXT_PUBLIC_SITE_URL  e.g. https://sahby.app (used to build absolute links)
  *
  * Fail-closed behaviour: when email is not configured we NEVER return the
- * reset link to the caller. In production the email simply isn't sent and an
- * error is logged server-side; outside production the link is logged to the
- * server console for local development only.
+ * reset link to the caller and NEVER write it (or the token) to any log —
+ * in any environment. The email simply isn't sent; configure Resend to
+ * deliver it. (For local testing use a Resend test-mode key / a catch-all
+ * inbox you control.)
  */
 
 export function getAppBaseUrl(): string {
@@ -35,13 +36,10 @@ export async function sendPasswordResetEmail(to: string, resetUrl: string): Prom
   const from = process.env.PASSWORD_RESET_FROM || "";
 
   if (!apiKey || !from) {
-    if (process.env.NODE_ENV !== "production") {
-      console.info(`[dev] Password reset link for ${to}: ${resetUrl}`);
-    } else {
-      console.error(
-        "Password reset email NOT sent: RESEND_API_KEY / PASSWORD_RESET_FROM are not configured"
-      );
-    }
+    // Deliberately no resetUrl/token in the log — links must never reach logs.
+    console.error(
+      `Password reset email NOT sent for ${to}: RESEND_API_KEY / PASSWORD_RESET_FROM are not configured`
+    );
     return false;
   }
 

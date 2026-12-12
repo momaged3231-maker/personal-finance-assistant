@@ -58,6 +58,19 @@ test("legacy reset tokens (pre-fix format) are rejected", () => {
   assert.equal(parsePasswordResetToken(legacy, NOW), null);
 });
 
+test("reset links/tokens are never written to logs in any environment (regression)", () => {
+  for (const rel of ["lib/mailer.ts", "app/api/auth/route.ts", "lib/password-reset.ts"]) {
+    const src = readFileSync(join(root, rel), "utf8");
+    for (const line of src.split("\n")) {
+      if (line.includes("console.")) {
+        assert.equal(line.includes("resetUrl"), false, `${rel}: ${line.trim()}`);
+        assert.equal(line.includes("${token"), false, `${rel}: ${line.trim()}`);
+        assert.equal(line.includes("${resetUrl"), false, `${rel}: ${line.trim()}`);
+      }
+    }
+  }
+});
+
 test("auth route never returns a reset link to the caller (regression)", () => {
   const routeSrc = readFileSync(join(root, "app/api/auth/route.ts"), "utf8");
   assert.equal(routeSrc.includes("resetUrl:"), false);
