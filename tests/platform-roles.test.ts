@@ -1,0 +1,122 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+
+import {
+  evaluateAdminAccess,
+  evaluatePlatformAccess,
+  resolvePlatformRole,
+  type AdminUserLike,
+  type PlatformAction,
+} from "../lib/subscription";
+import {
+  formatImpersonationCookieValue,
+  parseImpersonationCookieValue,
+} from "../lib/session";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const NOW = Date.parse("2026-12-12T00:00:00Z");
+const GOOD = { isImpersonating: false, sessionVersionValid: true, nowMs: NOW };
+
+const user = (over: Partial<AdminUserLike> = {}): AdminUserLike => ({
+  is_admin: false,
+  platform_role: null,
+  plan: "lifetime",
+  status: "active",
+  is_blocked: 0,
+  expires_at: null,
+  ...over,
+});
+
+test("resolvePlatformRole: explicit role wins; legacy is_admin maps to super_admin; customers get null", () => {
+  assert.equal(resolvePlatformRole(user({ platform_role: "billing_admin" })), "billing_admin");
+  assert.equal(resolvePlatformRole(user({ platform_role: "support_admin", is_admin: true })), "support_admin");
+  assert.equal(resolvePlatformRole(user({ is_admin: true })), "super_admin");
+  assert.equal(resolvePlatformRole(user({ is_admin: 1 })), "super_admin");
+  assert.equal(resolvePlatformRole(user({ is_admin: false, plan: "annual" })), null, "paying customer is NOT admin");
+  assert.equal(resolvePlatformRole(user({ platform_role: "bogus" })), null);
+  assert.equal(resolvePlatformRole(null), null);
+});
+
+test("platform_role alone grants admin standing (no is_admin needed)", () => {
+  assert.equal(evaluateAdminAccess(user({ platform_role: "readonly_admin" }), GOOD), true);
+  assert.equal(evaluatePlatformAccess(user({ platform_role: "readonly_admin" }), "admin_read", GOOD), true);
+});
+
+test("role matrix: each role only gets its actions", () => {
+  const roleUser = (role: string) => user({ platform_role: role });
+  const actions: PlatformAction[] = [
+    "admin_read", "subscription_update", "block_user", "device_block",
+    "reset_password", "platform_role_set", "system_setting", "impersonate",
+    "audit_read", "ping_live",
+  ];
+  const expect: Record<string, PlatformAction[]> = {
+    super_admin: actions,
+    support_admin: ["admin_read", "block_user", "device_block", "impersonate", "ping_live"],
+    billing_admin: ["admin_read", "subscription_update", "ping_live"],
+    readonly_admin: ["admin_read", "audit_read"],
+  };
+  for (const [role, allowed] of Object.entries(expect)) {
+    for (const action of actions) {
+      assert.equal(
+        evaluatePlatformAccess(roleUser(role), action, GOOD),
+        allowed.includes(action),
+        `${role} × ${action}`
+      );
+    }
+  }
+});
+
+test("standing still applies to platform roles: blocked/expired/stale/impersonating denied", () => {
+  assert.equal(evaluatePlatformAccess(user({ platform_role: "super_admin", is_blocked: 1 }), "admin_read", GOOD), false);
+  assert.equal(evaluatePlatformAccess(user({ platform_role: "super_admin", status: "suspended" }), "admin_read", GOOD), false);
+  assert.equal(
+    evaluatePlatformAccess(user({ platform_role: "billing_admin", plan: "monthly", expires_at: "2020-01-01T00:00:00Z" }), "subscription_update", GOOD),
+    false
+  );
+  assert.equal(
+    evaluatePlatformAccess(user({ platform_role: "super_admin" }), "admin_read", { ...GOOD, isImpersonating: true }),
+    false
+  );
+  assert.equal(
+    evaluatePlatformAccess(user({ platform_role: "super_admin" }), "admin_read", { ...GOOD, sessionVersionValid: false }),
+    false
+  );
+});
+
+test("impersonation cookie format: round-trip, expiry, legacy rejection", () => {
+  const exp = NOW + 15 * 60 * 1000;
+  const v = formatImpersonationCookieValue(42, exp);
+  assert.equal(v, `imp:42:${exp}`);
+  assert.deepEqual(parseImpersonationCookieValue(v, NOW), { userId: 42, expiresAt: exp });
+  assert.equal(parseImpersonationCookieValue(v, exp), null, "expired at boundary");
+  assert.equal(parseImpersonationCookieValue(v, exp + 1), null);
+  assert.equal(parseImpersonationCookieValue("42", NOW), null, "legacy bare numeric impersonation is rejected");
+  assert.equal(parseImpersonationCookieValue("imp:42", NOW), null);
+  assert.equal(parseImpersonationCookieValue("imp:0:9999999999999", NOW), null);
+  assert.equal(parseImpersonationCookieValue("", NOW), null);
+  assert.equal(parseImpersonationCookieValue(undefined, NOW), null);
+});
+
+test("regression: schema has platform_role, audit_log, atomic RPCs with execute revoked from PUBLIC", () => {
+  const schema = readFileSync(join(root, "supabase_schema.sql"), "utf8");
+  assert.equal(schema.includes("platform_role TEXT"), true);
+  assert.equal(schema.includes("CREATE TABLE IF NOT EXISTS public.audit_log"), true);
+  for (const fn of [
+    "admin_update_subscription",
+    "admin_set_blocked",
+    "admin_reset_password",
+    "admin_set_platform_role",
+    "admin_update_system_setting",
+    "platform_resolve_role",
+  ]) {
+    assert.equal(schema.includes(`FUNCTION public.${fn}`), true, fn);
+  }
+  assert.equal(schema.includes("REVOKE ALL ON FUNCTION public.admin_update_subscription"), true);
+  assert.equal(schema.includes("GRANT EXECUTE ON FUNCTION public.admin_update_subscription"), true);
+  // Audit log must never store password material.
+  const resetFn = schema.slice(schema.indexOf("FUNCTION public.admin_reset_password"), schema.indexOf("FUNCTION public.admin_set_platform_role"));
+  assert.equal(resetFn.includes("[redacted]"), true);
+});

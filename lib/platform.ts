@@ -1,0 +1,162 @@
+import { requireSupabase } from "./supabase";
+import type { PlatformRole } from "./subscription";
+
+/**
+ * Platform (Super Admin) server operations.
+ *
+ * Sensitive mutations go through Postgres RPC functions that perform the
+ * change AND write the audit_log row in ONE transaction — the audit trail
+ * can neither be skipped nor diverge from the mutation. Role/Session checks
+ * happen in the app (`requirePlatformAccess`) AND are re-derived inside each
+ * RPC from the actor row (`platform_resolve_role`), so calling an RPC
+ * directly still enforces standing + role.
+ */
+
+export class PlatformAccessDeniedError extends Error {
+  readonly status = 403;
+  constructor(message: string) {
+    super(message);
+    this.name = "PlatformAccessDeniedError";
+  }
+}
+
+async function callAdminRpc(fn: string, params: Record<string, unknown>): Promise<unknown> {
+  const { data, error } = await requireSupabase().rpc(fn, params);
+  if (error) {
+    if (String(error.message || "").includes("PLATFORM_ACCESS_DENIED")) {
+      throw new PlatformAccessDeniedError(error.message);
+    }
+    throw error;
+  }
+  return data;
+}
+
+export function adminUpdateSubscription(args: {
+  actorId: number;
+  targetUserId: number;
+  plan: string;
+  status: string;
+  expiresAtIso: string | null;
+  reason: string;
+  ip?: string | null;
+}): Promise<unknown> {
+  return callAdminRpc("admin_update_subscription", {
+    p_actor_id: args.actorId,
+    p_target_user_id: args.targetUserId,
+    p_plan: args.plan,
+    p_status: args.status,
+    p_expires_at: args.expiresAtIso,
+    p_reason: args.reason,
+    p_ip: args.ip ?? null,
+  });
+}
+
+export function adminSetBlocked(args: {
+  actorId: number;
+  targetUserId: number;
+  blocked: boolean;
+  reason: string;
+  ip?: string | null;
+}): Promise<unknown> {
+  return callAdminRpc("admin_set_blocked", {
+    p_actor_id: args.actorId,
+    p_target_user_id: args.targetUserId,
+    p_blocked: args.blocked,
+    p_reason: args.reason,
+    p_ip: args.ip ?? null,
+  });
+}
+
+export function adminResetPassword(args: {
+  actorId: number;
+  targetUserId: number;
+  newPasswordHash: string;
+  reason: string;
+  ip?: string | null;
+}): Promise<unknown> {
+  return callAdminRpc("admin_reset_password", {
+    p_actor_id: args.actorId,
+    p_target_user_id: args.targetUserId,
+    p_new_password_hash: args.newPasswordHash,
+    p_reason: args.reason,
+    p_ip: args.ip ?? null,
+  });
+}
+
+export function adminSetPlatformRole(args: {
+  actorId: number;
+  targetUserId: number;
+  role: PlatformRole | null;
+  reason: string;
+  ip?: string | null;
+}): Promise<unknown> {
+  return callAdminRpc("admin_set_platform_role", {
+    p_actor_id: args.actorId,
+    p_target_user_id: args.targetUserId,
+    p_role: args.role,
+    p_reason: args.reason,
+    p_ip: args.ip ?? null,
+  });
+}
+
+export function adminUpdateSystemSetting(args: {
+  actorId: number;
+  key: string;
+  value: string;
+  description?: string | null;
+  reason: string;
+  ip?: string | null;
+}): Promise<unknown> {
+  return callAdminRpc("admin_update_system_setting", {
+    p_actor_id: args.actorId,
+    p_key: args.key,
+    p_value: args.value,
+    p_description: args.description ?? null,
+    p_reason: args.reason,
+    p_ip: args.ip ?? null,
+  });
+}
+
+export interface AuditLogEntryInput {
+  actorUserId: number;
+  actorRole: PlatformRole | string;
+  action: string;
+  targetTable?: string | null;
+  targetId?: number | null;
+  targetUserId?: number | null;
+  reason?: string | null;
+  beforeData?: unknown;
+  afterData?: unknown;
+  ip?: string | null;
+}
+
+/**
+ * Direct audit insert for operations without a data mutation to wrap
+ * atomically (impersonation start/end). Callers must insert BEFORE granting
+ * the capability (fail closed if auditing fails).
+ */
+export async function writeAuditLog(entry: AuditLogEntryInput): Promise<void> {
+  const { error } = await requireSupabase().from("audit_log").insert({
+    actor_user_id: entry.actorUserId,
+    actor_role: entry.actorRole,
+    action: entry.action,
+    target_table: entry.targetTable ?? null,
+    target_id: entry.targetId ?? null,
+    target_user_id: entry.targetUserId ?? null,
+    reason: entry.reason ?? null,
+    before_data: entry.beforeData ?? null,
+    after_data: entry.afterData ?? null,
+    ip_address: entry.ip ?? null,
+  });
+  if (error) throw error;
+}
+
+export async function getAuditLog(limit = 50): Promise<Array<Record<string, unknown>>> {
+  const { data, error } = await requireSupabase()
+    .from("audit_log")
+    .select("*")
+    .order("created_at", { ascending: false })
+    .limit(limit);
+  if (error) throw error;
+  return (data || []) as Array<Record<string, unknown>>;
+}

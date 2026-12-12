@@ -1,8 +1,21 @@
 import { cookies } from "next/headers";
 import { requireSupabase } from "./supabase";
 import { verifyValue } from "./cookie-sign";
-import { parseSessionCookieValue, sessionVersionMatches, type SessionCookiePayload } from "./session";
-import { evaluateAdminAccess, evaluateUserAccess } from "./subscription";
+import {
+  parseImpersonationCookieValue,
+  parseSessionCookieValue,
+  sessionVersionMatches,
+  type ImpersonationCookiePayload,
+  type SessionCookiePayload,
+} from "./session";
+import {
+  evaluateAdminAccess,
+  evaluatePlatformAccess,
+  evaluateUserAccess,
+  resolvePlatformRole,
+  type PlatformAction,
+  type PlatformRole,
+} from "./subscription";
 import { getSessionVersion } from "./user-session";
 import { UserRecord } from "./types";
 
@@ -42,9 +55,18 @@ export async function getBaseSession(): Promise<SessionCookiePayload | null> {
   return readCookiePayload("finance_user_id");
 }
 
-/** The impersonation target, if an admin session cookie pair is present. */
-export async function getImpersonationSession(): Promise<SessionCookiePayload | null> {
-  return readCookiePayload("finance_impersonate_user_id");
+/**
+ * The active impersonation target (governed: `imp:<id>:<expiresAt>` payload,
+ * already expiry-checked). Legacy bare impersonation cookies parse to null —
+ * governed impersonations must be started fresh with reason + TTL.
+ */
+export async function getImpersonationSession(): Promise<ImpersonationCookiePayload | null> {
+  try {
+    const cookieStore = await cookies();
+    return parseImpersonationCookieValue(verifyValue(cookieStore.get("finance_impersonate_user_id")?.value));
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -110,7 +132,10 @@ export async function requireActiveUser(): Promise<ActiveUserContext> {
   // logout / password change / block / admin reset kill stolen cookies too.
   if (!sessionVersionMatches(base.version, getSessionVersion(baseUser))) throw unauthorized();
 
-  const impersonating = Boolean(impersonate && baseUser.is_admin);
+  const baseRole = resolvePlatformRole(baseUser);
+  const impersonating = Boolean(
+    impersonate && (baseRole === "super_admin" || baseRole === "support_admin")
+  );
   if (impersonating) {
     // The admin's own account must still be in good standing.
     if (!evaluateUserAccess(baseUser).allowed) throw forbidden();
@@ -146,6 +171,35 @@ export async function isCurrentUserAdmin(): Promise<boolean> {
     isImpersonating: Boolean(impersonate),
     sessionVersionValid: sessionVersionMatches(base.version, getSessionVersion(user)),
   });
+}
+
+function platformForbidden(): Response {
+  return new Response(
+    JSON.stringify({ error: "صلاحيات المنصة غير كافية لهذا الإجراء", unauthenticated: true }),
+    { status: 403, headers: { "Content-Type": "application/json" } }
+  );
+}
+
+/**
+ * Platform-role gate for Super Admin operations (Phase 3). Enforces, server
+ * side on every call: valid base session (version match), not impersonating,
+ * account in good standing, and the resolved platform role allowed for the
+ * action (see PLATFORM_ACTION_ROLES). Throws Web Response 401/403.
+ */
+export async function requirePlatformAccess(
+  action: PlatformAction
+): Promise<{ userId: number; role: PlatformRole }> {
+  const base = await getBaseSession();
+  if (!base) throw unauthorized();
+  const impersonate = await getImpersonationSession();
+  const user = await getUserById(base.userId);
+  if (!user) throw unauthorized();
+  const allowed = evaluatePlatformAccess(user, action, {
+    isImpersonating: Boolean(impersonate),
+    sessionVersionValid: sessionVersionMatches(base.version, getSessionVersion(user)),
+  });
+  if (!allowed) throw platformForbidden();
+  return { userId: user.id, role: resolvePlatformRole(user) as PlatformRole };
 }
 
 /**

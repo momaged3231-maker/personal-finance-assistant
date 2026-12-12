@@ -39,6 +39,36 @@ export function parseSessionCookieValue(
   return { userId, version };
 }
 
+export interface ImpersonationCookiePayload {
+  userId: number;
+  expiresAt: number;
+}
+
+/**
+ * Impersonation cookie payload format (HMAC-signed like session cookies):
+ *   "imp:<targetUserId>:<expiresAtMs>"
+ * Governed impersonation (Phase 3): always carries an explicit expiry.
+ * Legacy bare-numeric impersonation cookies return null here (expired by
+ * policy) — admins must start a fresh, reasoned, TTL-bound impersonation.
+ */
+export function formatImpersonationCookieValue(userId: number, expiresAtMs: number): string {
+  return `imp:${userId}:${expiresAtMs}`;
+}
+
+export function parseImpersonationCookieValue(
+  payload: string | null | undefined,
+  nowMs: number = Date.now()
+): ImpersonationCookiePayload | null {
+  if (!payload) return null;
+  const match = payload.match(/^imp:(\d+):(\d+)$/);
+  if (!match) return null;
+  const userId = Number(match[1]);
+  const expiresAt = Number(match[2]);
+  if (!Number.isSafeInteger(userId) || userId <= 0 || !Number.isSafeInteger(expiresAt)) return null;
+  if (expiresAt <= nowMs) return null;
+  return { userId, expiresAt };
+}
+
 /** Legacy cookies (version null) count as version 0. */
 export function sessionVersionMatches(
   cookieVersion: number | null,

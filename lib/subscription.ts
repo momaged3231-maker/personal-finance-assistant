@@ -82,6 +82,70 @@ export function evaluateAiDailyAllowance(args: {
 
 export interface AdminUserLike extends EntitlementUser {
   is_admin?: boolean | number | null;
+  platform_role?: string | null;
+}
+
+export const PLATFORM_ROLES = ["super_admin", "support_admin", "billing_admin", "readonly_admin"] as const;
+export type PlatformRole = (typeof PLATFORM_ROLES)[number];
+
+export type PlatformAction =
+  | "admin_read"
+  | "subscription_update"
+  | "block_user"
+  | "device_block"
+  | "reset_password"
+  | "platform_role_set"
+  | "system_setting"
+  | "impersonate"
+  | "audit_read"
+  | "ping_live";
+
+/**
+ * Role → permitted platform actions. Roles are ORTHOGONAL to tenant
+ * subscription plans: a paying customer holds no platform role, and a
+ * platform role grants nothing inside any tenant's own data (except via
+ * governed impersonation). Legacy `is_admin = true` maps to super_admin
+ * for backward compatibility until rows are migrated to platform_role.
+ */
+export const PLATFORM_ACTION_ROLES: Record<PlatformAction, PlatformRole[]> = {
+  admin_read: ["super_admin", "support_admin", "billing_admin", "readonly_admin"],
+  subscription_update: ["super_admin", "billing_admin"],
+  block_user: ["super_admin", "support_admin"],
+  device_block: ["super_admin", "support_admin"],
+  reset_password: ["super_admin"],
+  platform_role_set: ["super_admin"],
+  system_setting: ["super_admin"],
+  impersonate: ["super_admin", "support_admin"],
+  audit_read: ["super_admin", "readonly_admin"],
+  ping_live: ["super_admin", "support_admin", "billing_admin"],
+};
+
+export function resolvePlatformRole(user: AdminUserLike | null | undefined): PlatformRole | null {
+  if (!user) return null;
+  if (user.platform_role && (PLATFORM_ROLES as readonly string[]).includes(user.platform_role)) {
+    return user.platform_role as PlatformRole;
+  }
+  if (user.is_admin === true || user.is_admin === 1) return "super_admin";
+  return null;
+}
+
+export function hasAdminPrivilege(user: AdminUserLike | null | undefined): boolean {
+  return resolvePlatformRole(user) !== null;
+}
+
+/**
+ * Full platform-action gate: admin standing (evaluateAdminAccess) AND the
+ * resolved platform role must be allowed for the action. Pure — injectable
+ * clock for tests.
+ */
+export function evaluatePlatformAccess(
+  user: AdminUserLike | null | undefined,
+  action: PlatformAction,
+  opts: { isImpersonating: boolean; sessionVersionValid: boolean; nowMs?: number }
+): boolean {
+  if (!evaluateAdminAccess(user, opts)) return false;
+  const role = resolvePlatformRole(user);
+  return role !== null && PLATFORM_ACTION_ROLES[action].includes(role);
 }
 
 /**
@@ -97,7 +161,7 @@ export function evaluateAdminAccess(
   opts: { isImpersonating: boolean; sessionVersionValid: boolean; nowMs?: number }
 ): boolean {
   if (!user) return false;
-  if (!(user.is_admin === true || user.is_admin === 1)) return false;
+  if (!hasAdminPrivilege(user)) return false;
   if (opts.isImpersonating) return false;
   if (!opts.sessionVersionValid) return false;
   return evaluateUserAccess(user, opts.nowMs).allowed;
