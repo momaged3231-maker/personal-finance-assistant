@@ -9,6 +9,7 @@ import {
   getImpersonationSession,
 } from "@/lib/auth";
 import { evaluateAdminAccess } from "@/lib/subscription";
+import { consumePasswordReset } from "@/lib/user-session";
 import { formatSessionCookieValue, sessionVersionMatches } from "@/lib/session";
 import { requireSupabase } from "@/lib/supabase";
 import { signValue } from "@/lib/cookie-sign";
@@ -305,15 +306,20 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "الرابط غير صالح أو منتهي الصلاحية" }, { status: 400 });
       }
 
-      const client = requireSupabase();
-      const { error } = await client.from("users").update({ password: hashPassword(password) }).eq("id", user.id);
-      if (error) throw error;
-
-      // Invalidate every other session for this account, then issue the fresh
-      // auto-login cookie at the new version (falls back to the current DB
-      // version if the column isn't migrated yet — see bumpSessionVersion).
-      const newVersion = await bumpSessionVersion(user.id);
-      const cookieVersion = newVersion ?? getSessionVersion(user);
+      // Atomic consumption: a single conditional UPDATE changes the password
+      // and bumps session_version only if the row still carries the exact
+      // hash this token was verified against. Two concurrent requests with
+      // the same token cannot both succeed — the loser matches 0 rows.
+      const result = await consumePasswordReset(
+        user.id,
+        user.password || "",
+        hashPassword(password),
+        getSessionVersion(user)
+      );
+      if (!result.consumed) {
+        return NextResponse.json({ error: "الرابط غير صالح أو منتهي الصلاحية" }, { status: 400 });
+      }
+      const cookieVersion = result.sessionVersion;
 
       cookieStore.set("finance_user_id", signValue(formatSessionCookieValue(user.id, cookieVersion)), {
         path: "/",
