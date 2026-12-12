@@ -37,9 +37,28 @@
 - **Impersonation**: live check — admin list sanitized (no hashes), impersonated session sees only target tenant, admin APIs 403 while impersonating, restored on exit.
 - **Unit suite**: **92/92 pass** · `tsc --noEmit` clean · `next build` passes · lint unchanged at pre-existing baseline (36 errors / 58 warnings).
 
+## F2 review blocker found & fixed after first pass (`52769ce`)
+
+Re-review caught that the tenant-namespaced `cacheKey` was also passed to
+`enqueue()` as the replay URL (`7:/api/finance?…` is not a fetchable path —
+flush would never deliver queued mutations). Fixed by strictly separating
+`requestUrl` (real path+query, stored & replayed) from `cacheKey`
+(IndexedDB mirror key only) and `ownerUserId` (queue ownership), pinned by a
+source regression test. Then proven with a **real-browser E2E** (headless Edge
+via CDP, real IndexedDB, stub API server): **10/10 PASS** —
+A queues offline (stored `url` is the real `/api/finance?view=debts`, owner A)
+→ B's flush sends nothing and preserves the entry → B offline read misses A's
+cache → A returns, cache hit works → server-500 flush preserves the entry →
+recovery flush POSTs **exactly once** to the real URL with body intact and
+dequeues → logout clears only the marker.
+
+Still open under F2-adjacent scope: **lost-response duplicate replay**
+(server processed, response lost → retry creates a second record) needs
+idempotency keys — measured as a known gap, not implemented in Phase 2.
+
 ## Explicitly remaining / NOT TESTED
 
-- **F2 browser-level shared-device E2E** (real IndexedDB, A→logout→B→reconnect): logic is unit-tested (`tests/offline-tenancy.test.ts`) and code-reviewed, but no browser automation was available — **NOT TESTED** at browser level. Offline duplicate-replay (lost-response idempotency) is a *separate* functional item, also not implemented yet.
+- **Lost-response offline duplicate replay**: NOT TESTED / not implemented (needs mutation-id idempotency; see above). Browser-level shared-device tenancy itself is now PASS (see F2 addendum).
 - **F1 production exposure**: staging proof does not close the live grants/view exposure. Applying the F1 lockdown to the Sahby production DB needs a **separate owner approval** (app traffic uses service_role, so the fix is safe to apply when approved).
 - **F5** (AI platform config on a tenant row), **F6** (platform roles + audit log + governed impersonation), **F8** (device-block enforcement), **F9** (`/api/supabase` diagnostics scoping, `ping_live`): Phase 3 backlog, unchanged by Phase 2.
 - Misleading `{"success":true}` responses on scoped no-op deletes/updates (data was safe; response semantics catalogued in Phase 1 functional round): still present, cosmetic/API-contract cleanup candidate.
@@ -49,6 +68,6 @@
 Tenant isolation is now **proven at the app/API layer** (adversarial A/B matrix
 green) and **hardened at the lib layer** (fail-closed required scoping), with
 the Data-API grant/view hole **fixed in schema and proven closed on staging**.
-It is **not** yet certified end-to-end: browser-level offline tenancy and the
-production grants fix remain open items above. No production DB writes, no
-merge, no deploy were performed in Phase 2.
+It is **not** yet certified end-to-end: the production grants fix and the
+lost-response offline idempotency remain open items above. No production DB
+writes, no merge, no deploy were performed in Phase 2.
