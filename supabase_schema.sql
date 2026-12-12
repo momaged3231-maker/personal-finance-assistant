@@ -34,21 +34,45 @@ CREATE TABLE IF NOT EXISTS public.users (
 -- Ensure columns exist in case table was previously created
 ALTER TABLE public.users ADD COLUMN IF NOT EXISTS password TEXT;
 ALTER TABLE public.users ALTER COLUMN password DROP DEFAULT;
--- One-time session invalidation for pre-migration databases: the first time
--- this column is added, every existing user starts at version 1, so all
--- legacy cookies issued before the migration (bare "id" payloads, treated as
--- version 0 by lib/session.ts) — including any stolen ones — are rejected.
--- Guarded by the column-existence check: re-running this file is a no-op and
--- never bumps versions (or logs everyone out) again. Fresh installs already
--- have the column from CREATE TABLE (DEFAULT 0 for new users) and skip this.
+-- One-time session invalidation for pre-migration databases, keyed on an
+-- independent sentinel (NOT merely column existence — a database that ran
+-- an earlier schema revision already has the column at DEFAULT 0 and must
+-- still be migrated):
+--   * no column yet          -> add it (DEFAULT 0), then raise existing users
+--   * column exists, all 0s  -> raise the 0s (previously-migrated DB)
+--   * column exists, some >0 -> raise only the 0s, keep legitimate bumps
+--   * fresh install          -> CREATE TABLE above already has the column;
+--                               no users exist yet, nothing to raise
+-- Raising 0 -> 1 rejects every legacy cookie issued before this migration
+-- (bare "id" payloads, treated as version 0 by lib/session.ts) — including
+-- stolen ones. The sentinel row makes re-running this file a no-op forever
+-- after, so new users (who legitimately start at DEFAULT 0) are never
+-- bumped by a later re-run.
+CREATE TABLE IF NOT EXISTS public.system_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  description TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
+);
 DO $$
 BEGIN
   IF NOT EXISTS (
-    SELECT 1 FROM information_schema.columns
-    WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'session_version'
+    SELECT 1 FROM public.system_settings WHERE key = 'session_version_migration_v1_applied'
   ) THEN
-    ALTER TABLE public.users ADD COLUMN session_version BIGINT NOT NULL DEFAULT 0;
-    UPDATE public.users SET session_version = 1;
+    IF NOT EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'session_version'
+    ) THEN
+      ALTER TABLE public.users ADD COLUMN session_version BIGINT NOT NULL DEFAULT 0;
+    END IF;
+    UPDATE public.users SET session_version = 1 WHERE session_version = 0;
+    INSERT INTO public.system_settings (key, value, description)
+    VALUES (
+      'session_version_migration_v1_applied',
+      'true',
+      'One-time migration: pre-existing users raised session_version 0 -> 1 so legacy (v0) cookies are rejected. Sentinel presence means do not re-run.'
+    )
+    ON CONFLICT (key) DO NOTHING;
   END IF;
 END $$;
 ALTER TABLE public.users ADD COLUMN IF NOT EXISTS is_admin BOOLEAN DEFAULT false;

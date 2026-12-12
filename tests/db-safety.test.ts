@@ -19,14 +19,16 @@ test("schema requires explicit password hashes and tracks session_version", () =
   assert.equal(schema.includes("ALTER COLUMN password DROP DEFAULT"), true);
 });
 
-test("session_version migration is one-time and invalidates pre-migration sessions", () => {
-  // Guarded by column-existence: re-running the schema is a no-op.
+test("session_version migration is sentinel-guarded and covers previously-migrated DBs", () => {
+  // Independent sentinel — NOT mere column existence (a DB that ran the
+  // previous schema revision already has the column at DEFAULT 0).
+  assert.equal(schema.includes("session_version_migration_v1_applied"), true);
   assert.equal(schema.includes("information_schema.columns"), true);
   assert.equal(schema.includes("column_name = 'session_version'"), true);
-  // First add on an existing DB: existing users start at 1 (legacy v0 dies).
-  assert.equal(schema.includes("UPDATE public.users SET session_version = 1"), true);
-  // The old unconditional ADD ... IF NOT EXISTS ... DEFAULT 0 (which silently
-  // granted every existing user version 0) must not come back.
+  // Only version-0 rows are raised; legitimate bumps (>0) are preserved.
+  assert.equal(schema.includes("UPDATE public.users SET session_version = 1 WHERE session_version = 0"), true);
+  // No unconditional bump / unconditional add may return.
+  assert.equal(schema.includes("UPDATE public.users SET session_version = 1;"), false);
   assert.equal(schema.includes("ADD COLUMN IF NOT EXISTS session_version"), false);
 });
 
