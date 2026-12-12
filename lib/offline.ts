@@ -133,6 +133,21 @@ export async function flushSyncQueue(): Promise<void> {
   broadcast({ offline: false, queued: n });
 }
 
+/**
+ * Cache/enqueue key for a data-API request: path + query string.
+ * Keying by path alone made ?view=debts / ?view=goals / ?view=analytics
+ * overwrite each other in the mirror (offline reads returned the wrong
+ * view's payload). Exported for tests.
+ */
+export function offlineCacheKey(fullUrl: string): string {
+  try {
+    const u = new URL(fullUrl);
+    return u.pathname + u.search;
+  } catch {
+    return fullUrl;
+  }
+}
+
 function matchesDataApi(url: string): boolean {
   return DATA_APIS.some((p) => url === p || url.startsWith(p + "?") || url.startsWith(p + "/"));
 }
@@ -149,6 +164,7 @@ export function installOfflineLayer(): void {
     const method = (init?.method || (typeof input !== "string" && input instanceof Request && input.method) || "GET").toUpperCase();
     const full = url.startsWith("/") ? window.location.origin + url : url;
     const path = new URL(full, window.location.origin).pathname;
+    const cacheKey = offlineCacheKey(full);
 
     if (!matchesDataApi(path) || url.includes("/login") || url.includes("/logout")) {
       return nativeFetch(input, init);
@@ -160,7 +176,7 @@ export function installOfflineLayer(): void {
         if (!navigator.onLine) throw new Error("offline");
         return await nativeFetch(input, init);
       } catch {
-        await enqueue(method, path, init?.body ? String(init.body) : undefined);
+        await enqueue(method, cacheKey, init?.body ? String(init.body) : undefined);
         return Response.json({ queued: true, offline: true }, { status: 201 });
       }
     }
@@ -171,12 +187,12 @@ export function installOfflineLayer(): void {
       const res = await nativeFetch(input, init);
       const body = await res.clone().text();
       if (res.ok && !SKIP_CACHE_QUERY.test(url)) {
-        cachePut(path, body, res.status).catch(() => undefined);
+        cachePut(cacheKey, body, res.status).catch(() => undefined);
       }
       return res;
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") throw err;
-      const cached = await cacheGet(path);
+      const cached = await cacheGet(cacheKey);
       if (cached) {
         const q = await getQueuedCount();
         broadcast({ offline: true, queued: q });
