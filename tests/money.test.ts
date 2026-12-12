@@ -20,6 +20,19 @@ test("EGP → piastres boundaries: 999 / 1000 / 1500 / 10000 EGP stay exact", ()
   assert.equal(egpToPiastresStrict(0.01), 1);
   assert.equal(egpToPiastresStrict("1500"), 150_000);
   assert.equal(egpToPiastresStrict(750.5), 75_050);
+  // Binary float noise is absorbed; real sub-piastres fractions are not.
+  assert.equal(egpToPiastresStrict(19.99), 1_999);
+  assert.equal(egpToPiastresStrict(0.1 + 0.2), 30);
+});
+
+test("egpToPiastresStrict rejects >2 decimal places instead of silently rounding", () => {
+  for (const bad of [10.005, 1.234, 0.001, 99.999, "12.345"]) {
+    assert.throws(() => egpToPiastresStrict(bad), RangeError, String(bad));
+  }
+  assert.throws(
+    () => resolvePiastres({ amountEgp: 10.005 }, { egpField: "amountEgp" }),
+    RangeError
+  );
 });
 
 test("resolvePiastres: explicit amountEgp is EGP at any size", () => {

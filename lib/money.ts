@@ -24,9 +24,19 @@ function toFiniteNumber(value: unknown): number {
   return num;
 }
 
-/** Strict EGP → piastres. Rejects non-finite input; does NOT check sign. */
+/**
+ * Strict EGP → piastres. Rejects non-finite input and amounts with more
+ * than 2 decimal places instead of silently rounding the user's money
+ * (10.005 EGP is an error, not 10.00 or 10.01). Does NOT check sign.
+ * The 1e-6 tolerance only absorbs binary floating-point representation
+ * noise (e.g. 19.99 * 100), never a real fraction of a piastres.
+ */
 export function egpToPiastresStrict(value: unknown): number {
-  const piastres = Math.round(toFiniteNumber(value) * 100);
+  const scaled = toFiniteNumber(value) * 100;
+  const piastres = Math.round(scaled);
+  if (Math.abs(scaled - piastres) > 1e-6) {
+    throw new RangeError("المبلغ يجب أن يكون بمنزلتين عشريتين على الأكثر");
+  }
   if (!Number.isSafeInteger(piastres)) throw new RangeError("مبلغ كبير جداً");
   return piastres;
 }
