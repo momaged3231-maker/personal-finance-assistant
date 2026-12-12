@@ -180,8 +180,9 @@ export default function DebtsPage() {
     if (!selectedDebt || !payAmountInput) return;
     try {
       const currentPaid = selectedDebt.paid_amount;
-      const additional = egpToPiastres(parseFloat(payAmountInput));
-      const newPaid = currentPaid + additional;
+      // Send EGP (not client-rounded piastres) so the server's strict
+      // converter is the single authority on >2dp rejection.
+      const newPaidEgp = piastresToEgp(currentPaid) + parseFloat(payAmountInput);
 
       const res = await fetch("/api/finance", {
         method: "POST",
@@ -189,7 +190,7 @@ export default function DebtsPage() {
         body: JSON.stringify({
           action: "update_debt_payment",
           id: selectedDebt.id,
-          paidAmountEgp: piastresToEgp(newPaid),
+          paidAmountEgp: newPaidEgp,
         }),
       });
 

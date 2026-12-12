@@ -1,6 +1,6 @@
 import { requireSupabase } from "./supabase";
 import { hashPassword } from "./password";
-import { assertPiastres } from "./money";
+import { assertPiastres, egpToPiastresStrict } from "./money";
 import { bumpSessionVersion } from "./user-session";
 import {
   Account,
@@ -707,7 +707,7 @@ export function parseBankNotification(text: string) {
 
   return {
     type,
-    amount: egpToPiastres(amountEgp),
+    amount: egpToPiastresStrict(amountEgp),
     amountEgp,
     description,
     category,
