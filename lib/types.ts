@@ -97,6 +97,8 @@ export interface UserRecord {
   is_admin?: boolean | number;
   /** Bumped to invalidate all outstanding session cookies (see lib/session.ts). */
   session_version?: number;
+  /** Platform (Super Admin) role, orthogonal to tenant subscription plan. */
+  platform_role?: "super_admin" | "support_admin" | "billing_admin" | "readonly_admin" | null;
   expires_at?: string;
   device_id?: string;
   is_blocked: number;
