@@ -80,6 +80,29 @@ export function evaluateAiDailyAllowance(args: {
   return { allowed: used < limit, limit };
 }
 
+export interface AdminUserLike extends EntitlementUser {
+  is_admin?: boolean | number | null;
+}
+
+/**
+ * Single source of truth for "may this session act as admin right now".
+ * An admin account in bad standing (blocked / suspended / expired /
+ * subscription past expiry) loses admin powers immediately, exactly like
+ * regular access — there is no admin bypass around account standing.
+ * Impersonating sessions never act as admin (view-as-user), and stale
+ * session versions never act at all. `nowMs` is injectable for tests.
+ */
+export function evaluateAdminAccess(
+  user: AdminUserLike | null | undefined,
+  opts: { isImpersonating: boolean; sessionVersionValid: boolean; nowMs?: number }
+): boolean {
+  if (!user) return false;
+  if (!(user.is_admin === true || user.is_admin === 1)) return false;
+  if (opts.isImpersonating) return false;
+  if (!opts.sessionVersionValid) return false;
+  return evaluateUserAccess(user, opts.nowMs).allowed;
+}
+
 export function isPaidPlanActive(user: EntitlementUser, nowMs: number = Date.now()): boolean {
   if (user.status !== "active") return false;
   if (user.is_blocked === 1 || user.is_blocked === true) return false;

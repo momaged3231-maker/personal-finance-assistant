@@ -2,7 +2,7 @@ import { cookies } from "next/headers";
 import { requireSupabase } from "./supabase";
 import { verifyValue } from "./cookie-sign";
 import { parseSessionCookieValue, sessionVersionMatches, type SessionCookiePayload } from "./session";
-import { evaluateUserAccess } from "./subscription";
+import { evaluateAdminAccess, evaluateUserAccess } from "./subscription";
 import { getSessionVersion } from "./user-session";
 import { UserRecord } from "./types";
 
@@ -131,17 +131,21 @@ export async function requireActiveUserId(): Promise<number> {
 }
 
 /**
- * True only for a valid, non-impersonating admin session. While impersonating
- * a customer the caller intentionally loses admin powers (view-as-user).
+ * True only for a valid, non-impersonating admin session in good standing.
+ * While impersonating a customer the caller intentionally loses admin
+ * powers (view-as-user). Blocked/suspended/expired admins — and admins
+ * whose paid plan passed its expiry date — lose admin access immediately
+ * (evaluateAdminAccess is the single rule used by every admin gate).
  */
 export async function isCurrentUserAdmin(): Promise<boolean> {
   const base = await getBaseSession();
   if (!base) return false;
   const impersonate = await getImpersonationSession();
-  if (impersonate) return false;
   const user = await getUserById(base.userId);
-  if (!user?.is_admin) return false;
-  return sessionVersionMatches(base.version, getSessionVersion(user));
+  return evaluateAdminAccess(user, {
+    isImpersonating: Boolean(impersonate),
+    sessionVersionValid: sessionVersionMatches(base.version, getSessionVersion(user)),
+  });
 }
 
 /**

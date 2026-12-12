@@ -6,7 +6,9 @@ import {
   getSessionVersion,
   bumpSessionVersion,
   getBaseSession,
+  getImpersonationSession,
 } from "@/lib/auth";
+import { evaluateAdminAccess } from "@/lib/subscription";
 import { formatSessionCookieValue, sessionVersionMatches } from "@/lib/session";
 import { requireSupabase } from "@/lib/supabase";
 import { signValue } from "@/lib/cookie-sign";
@@ -196,9 +198,12 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "غير مصرح", status: "unauthorized" }, { status: 401 });
       }
       const caller = await getUserById(base.userId);
+      const alreadyImpersonating = Boolean(await getImpersonationSession());
       if (
-        !caller?.is_admin ||
-        !sessionVersionMatches(base.version, getSessionVersion(caller))
+        !evaluateAdminAccess(caller, {
+          isImpersonating: alreadyImpersonating,
+          sessionVersionValid: sessionVersionMatches(base.version, getSessionVersion(caller)),
+        })
       ) {
         return NextResponse.json({ error: "هذا الإجراء متاح للإدارة فقط" }, { status: 403 });
       }
