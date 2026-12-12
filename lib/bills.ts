@@ -180,43 +180,43 @@ export async function deleteRecurringBill(id: number, userId: number): Promise<b
   return true;
 }
 
+function lastDayOfMonth(year: number, monthIndex: number): number {
+  return new Date(year, monthIndex + 1, 0).getDate();
+}
+
+function formatLocalDate(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
 /**
- * Calculate the next due date based on frequency
+ * Next due date for a recurring bill.
+ *
+ * `dayOfMonth` is the bill's intended day (31 = last day of month, per the
+ * schema/UI convention). It must be passed explicitly: deriving it from the
+ * current due date after a clamped month (Jan 31 -> Feb 28) would drift the
+ * bill permanently to the 28th. JS Date month-overflow (Jan 31 + 1 month =
+ * Mar 3) is avoided by computing the target month first and clamping the
+ * day into it. All arithmetic is local-time component math — no UTC shifts.
  */
-function calculateNextDueDate(currentDue: string, frequency: RecurringBill['frequency']): string {
-  const date = new Date(currentDue);
-  switch (frequency) {
-    case 'weekly':
-      date.setDate(date.getDate() + 7);
-      break;
-    case 'monthly':
-      date.setMonth(date.getMonth() + 1);
-      break;
-    case 'quarterly':
-      date.setMonth(date.getMonth() + 3);
-      break;
-    case 'yearly':
-      date.setFullYear(date.getFullYear() + 1);
-      break;
+export function calculateNextDueDate(currentDue: string, frequency: RecurringBill['frequency'], dayOfMonth?: number): string {
+  const [y, m, d] = currentDue.split("-").map(Number);
+  if (!y || !m || !d) throw new Error(`Invalid bill due date: ${currentDue}`);
+  const intendedDay = dayOfMonth ?? d;
+
+  if (frequency === 'weekly') {
+    const date = new Date(y, m - 1, d);
+    date.setDate(date.getDate() + 7);
+    return formatLocalDate(date);
   }
-  return date.toISOString().split('T')[0];
-}
 
-/**
- * Get the last day of a month
- */
-function getLastDayOfMonth(year: number, month: number): number {
-  return new Date(year, month + 1, 0).getDate();
-}
-
-/**
- * Normalize day_of_month for months with fewer days (e.g., 31 -> 30 for April)
- */
-function normalizeDayOfMonth(day: number, dateStr: string): number {
-  if (day !== 31) return day;
-  const date = new Date(dateStr);
-  const lastDay = getLastDayOfMonth(date.getFullYear(), date.getMonth());
-  return Math.min(day, lastDay);
+  const addMonths = frequency === 'yearly' ? 12 : frequency === 'quarterly' ? 3 : 1;
+  const target = new Date(y, m - 1 + addMonths, 1);
+  const last = lastDayOfMonth(target.getFullYear(), target.getMonth());
+  const day = intendedDay === 31 ? last : Math.min(intendedDay, last);
+  return formatLocalDate(new Date(target.getFullYear(), target.getMonth(), day));
 }
 
 /**
@@ -226,9 +226,12 @@ function normalizeDayOfMonth(day: number, dateStr: string): number {
 export async function advanceRecurringBill(bill: RecurringBill): Promise<RecurringBill | null> {
   const client = requireSupabase();
 
-  // Check if past end_date
-  if (bill.end_date && new Date(bill.next_due_date) > new Date(bill.end_date)) {
-    // Deactivate
+  const nextDue = calculateNextDueDate(bill.next_due_date, bill.frequency, bill.day_of_month);
+
+  // Stop BEFORE scheduling a due date beyond end_date: the current due date
+  // (already processed by the caller) is the last occurrence. String compare
+  // is chronological for zero-padded YYYY-MM-DD.
+  if (bill.end_date && nextDue > bill.end_date) {
     await client
       .from("recurring_bills")
       .update({ is_active: false, updated_at: new Date().toISOString() })
@@ -236,16 +239,7 @@ export async function advanceRecurringBill(bill: RecurringBill): Promise<Recurri
     return null;
   }
 
-  const nextDue = calculateNextDueDate(bill.next_due_date, bill.frequency);
-  const normalizedDay = normalizeDayOfMonth(bill.day_of_month, nextDue);
-  
-  // Adjust day if needed (e.g., 31st -> 30th for April)
-  let finalDue = nextDue;
-  if (normalizedDay !== bill.day_of_month) {
-    const date = new Date(nextDue);
-    date.setDate(normalizedDay);
-    finalDue = date.toISOString().split('T')[0];
-  }
+  const finalDue = nextDue;
 
   const { data, error } = await client
     .from("recurring_bills")
