@@ -35,6 +35,38 @@ test("schema enforces positive amounts at the database level", () => {
   assert.equal(schema.includes("CHECK (amount > 0)"), true);
 });
 
+test("existing-database constraints are NOT VALID (apply never fails on legacy rows)", () => {
+  for (const name of [
+    "transactions_amount_positive",
+    "debts_amount_positive",
+    "savings_goals_target_positive",
+    "category_budgets_limit_positive",
+    "recurring_bills_amount_positive",
+    "subscription_requests_amount_positive",
+  ]) {
+    assert.equal(schema.includes(`ADD CONSTRAINT ${name}`), true, name);
+  }
+  assert.equal(schema.includes("CHECK (amount > 0) NOT VALID"), true);
+  assert.equal(schema.includes("CHECK (amount_paid > 0) NOT VALID"), true);
+});
+
+test("data-audit queries are read-only SELECTs", () => {
+  const audit = readFileSync(join(root, "docs/data-audit.sql"), "utf8");
+  // Strip whole-line comments FIRST (the header/VALIDATE examples contain
+  // semicolons that would otherwise split into bogus statements).
+  const codeOnly = audit
+    .split("\n")
+    .filter((line) => !line.trim().startsWith("--"))
+    .join("\n");
+  const statements = codeOnly.split(";").map((s) => s.trim()).filter(Boolean);
+  assert.ok(statements.length >= 4, "expected the audit SELECTs to be present");
+  for (const stmt of statements) {
+    assert.match(stmt, /^SELECT\b/i, stmt.slice(0, 60));
+  }
+  // VALIDATE steps are documented (commented) for the post-cleanup phase.
+  assert.equal(audit.includes("VALIDATE CONSTRAINT"), true);
+});
+
 test("seed template exists, is placeholder-only, and documents hash generation", () => {
   const seedPath = join(root, "supabase/seed.example.sql");
   assert.equal(existsSync(seedPath), true);

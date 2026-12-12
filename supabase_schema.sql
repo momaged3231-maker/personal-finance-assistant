@@ -219,37 +219,39 @@ CREATE TABLE IF NOT EXISTS public.user_marketing_profiles (
 -- =========================================================
 -- Amount integrity checks for pre-existing databases
 -- (fresh installs already get these from the CREATE TABLEs above).
--- NOTE: on a database that already contains violating rows (zero/negative
--- amounts from the old unit-guessing bug), run this file's cleanup first —
--- finding those rows is part of the P0.2 data audit, do not force it here.
+-- NOTE: constraints are added NOT VALID on existing databases, so applying
+-- this file never fails on legacy violating rows (zero/negative amounts from
+-- the old unit-guessing bug) — but the checks DO enforce on every new/updated
+-- row immediately. After running docs/data-audit.sql and cleaning the flagged
+-- rows manually, run VALIDATE CONSTRAINT for each (listed in that file).
 -- accounts.opening_balance intentionally has NO positivity check: a credit
 -- account may legitimately open negative.
 -- =========================================================
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'transactions_amount_positive') THEN
-    ALTER TABLE public.transactions ADD CONSTRAINT transactions_amount_positive CHECK (amount > 0);
+    ALTER TABLE public.transactions ADD CONSTRAINT transactions_amount_positive CHECK (amount > 0) NOT VALID;
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'debts_amount_positive') THEN
-    ALTER TABLE public.debts ADD CONSTRAINT debts_amount_positive CHECK (amount > 0);
+    ALTER TABLE public.debts ADD CONSTRAINT debts_amount_positive CHECK (amount > 0) NOT VALID;
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'debts_paid_nonnegative') THEN
-    ALTER TABLE public.debts ADD CONSTRAINT debts_paid_nonnegative CHECK (paid_amount >= 0);
+    ALTER TABLE public.debts ADD CONSTRAINT debts_paid_nonnegative CHECK (paid_amount >= 0) NOT VALID;
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'savings_goals_target_positive') THEN
-    ALTER TABLE public.savings_goals ADD CONSTRAINT savings_goals_target_positive CHECK (target_amount > 0);
+    ALTER TABLE public.savings_goals ADD CONSTRAINT savings_goals_target_positive CHECK (target_amount > 0) NOT VALID;
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'savings_goals_current_nonnegative') THEN
-    ALTER TABLE public.savings_goals ADD CONSTRAINT savings_goals_current_nonnegative CHECK (current_amount >= 0);
+    ALTER TABLE public.savings_goals ADD CONSTRAINT savings_goals_current_nonnegative CHECK (current_amount >= 0) NOT VALID;
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'category_budgets_limit_positive') THEN
-    ALTER TABLE public.category_budgets ADD CONSTRAINT category_budgets_limit_positive CHECK (monthly_limit > 0);
+    ALTER TABLE public.category_budgets ADD CONSTRAINT category_budgets_limit_positive CHECK (monthly_limit > 0) NOT VALID;
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'recurring_bills_amount_positive') THEN
-    ALTER TABLE public.recurring_bills ADD CONSTRAINT recurring_bills_amount_positive CHECK (amount > 0);
+    ALTER TABLE public.recurring_bills ADD CONSTRAINT recurring_bills_amount_positive CHECK (amount > 0) NOT VALID;
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'subscription_requests_amount_positive') THEN
-    ALTER TABLE public.subscription_requests ADD CONSTRAINT subscription_requests_amount_positive CHECK (amount_paid > 0);
+    ALTER TABLE public.subscription_requests ADD CONSTRAINT subscription_requests_amount_positive CHECK (amount_paid > 0) NOT VALID;
   END IF;
 END $$;
 
