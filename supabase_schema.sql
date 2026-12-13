@@ -477,6 +477,10 @@ BEGIN
   IF p_status NOT IN ('active', 'pending', 'expired', 'suspended') THEN
     RAISE EXCEPTION 'INVALID_SUBSCRIPTION_INPUT: invalid status %', p_status;
   END IF;
+  IF p_plan IN ('monthly', 'semi-annual', 'annual') AND p_status = 'active'
+     AND (p_expires_at IS NULL OR p_expires_at <= now()) THEN
+    RAISE EXCEPTION 'INVALID_SUBSCRIPTION_INPUT: active paid plan requires a future expiry';
+  END IF;
   SELECT jsonb_build_object('plan', plan, 'status', status, 'expires_at', expires_at)
     INTO v_before FROM public.users WHERE id = p_target_user_id;
   IF v_before IS NULL THEN RAISE EXCEPTION 'PLATFORM_ACCESS_DENIED: target user not found'; END IF;

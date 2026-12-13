@@ -62,10 +62,24 @@ export function validateSubscriptionInput(args: {
 
   let expiresAtIso: string | null = null;
   if (plan !== "free" && plan !== "lifetime") {
-    if (args.expiresAtIso !== undefined && args.expiresAtIso !== null && args.expiresAtIso !== "") {
+    const hasExpiry = args.expiresAtIso !== undefined && args.expiresAtIso !== null && args.expiresAtIso !== "";
+    if (hasExpiry) {
       const t = Date.parse(String(args.expiresAtIso));
       if (!Number.isFinite(t)) throw new RangeError("تاريخ انتهاء الاشتراك غير صالح");
       expiresAtIso = new Date(t).toISOString();
+    }
+    // Active paid subscriptions MUST carry a future expiry (F12 closure):
+    // an active monthly plan without expiry would silently never expire.
+    // Non-active statuses (pending/expired/suspended) may omit it. A
+    // grantDays value satisfies the requirement because the caller derives
+    // the expiry from it (quick-grant flow).
+    if (status === "active" && grantDays === undefined) {
+      if (!expiresAtIso) {
+        throw new RangeError("الاشتراك المدفوع النشط يتطلب تاريخ انتهاء صالحاً");
+      }
+      if (Date.parse(expiresAtIso) <= Date.now()) {
+        throw new RangeError("تاريخ انتهاء الاشتراك النشط يجب أن يكون في المستقبل");
+      }
     }
   }
   return { plan, status, expiresAtIso, grantDays };

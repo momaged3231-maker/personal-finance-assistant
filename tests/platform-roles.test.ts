@@ -157,9 +157,10 @@ test("F12: validateSubscriptionInput allowlists, integer days with max, expiry c
   const { validateSubscriptionInput, MAX_GRANT_DAYS } = await import("../lib/subscription");
 
   // Happy paths
-  const monthly = validateSubscriptionInput({ plan: "monthly", status: "active", expiresAtIso: "2027-01-13T00:00:00.000Z" });
+  const future = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+  const monthly = validateSubscriptionInput({ plan: "monthly", status: "active", expiresAtIso: future });
   assert.equal(monthly.plan, "monthly");
-  assert.equal(monthly.expiresAtIso, "2027-01-13T00:00:00.000Z");
+  assert.equal(monthly.expiresAtIso, future);
   const free = validateSubscriptionInput({ plan: "free", status: "pending", expiresAtIso: "2027-01-13T00:00:00.000Z" });
   assert.equal(free.expiresAtIso, null, "free never expires by date");
   const lifetime = validateSubscriptionInput({ plan: "lifetime", status: "active", expiresAtIso: "2027-01-13" });
@@ -186,12 +187,27 @@ test("F12: validateSubscriptionInput allowlists, integer days with max, expiry c
   // Invalid expiry dates
   assert.throws(() => validateSubscriptionInput({ plan: "monthly", status: "active", expiresAtIso: "not-a-date" }), RangeError);
   assert.throws(() => validateSubscriptionInput({ plan: "annual", status: "active", expiresAtIso: "2027-13-45" }), RangeError);
+
+  // F12 closure: ACTIVE paid plans require a FUTURE expiry (API + RPC parity)
+  assert.throws(
+    () => validateSubscriptionInput({ plan: "monthly", status: "active" }),
+    /يتطلب تاريخ انتهاء/
+  );
+  assert.throws(
+    () => validateSubscriptionInput({ plan: "annual", status: "active", expiresAtIso: "2020-01-01T00:00:00.000Z" }),
+    /المستقبل/
+  );
+  // Non-active paid statuses may omit expiry; grantDays satisfies the requirement.
+  assert.equal(validateSubscriptionInput({ plan: "monthly", status: "pending" }).expiresAtIso, null);
+  assert.equal(validateSubscriptionInput({ plan: "monthly", status: "expired" }).expiresAtIso, null);
+  assert.equal(validateSubscriptionInput({ plan: "monthly", status: "active", grantDays: 30 }).grantDays, 30);
 });
 
 test("F12 regression: RPC and route both enforce subscription allowlists", () => {
   const schema = readFileSync(join(root, "supabase_schema.sql"), "utf8");
   assert.equal(schema.includes("INVALID_SUBSCRIPTION_INPUT: invalid plan"), true);
   assert.equal(schema.includes("INVALID_SUBSCRIPTION_INPUT: invalid status"), true);
+  assert.equal(schema.includes("active paid plan requires a future expiry"), true);
   const route = readFileSync(join(root, "app/api/admin/route.ts"), "utf8");
   assert.equal(route.includes("validateSubscriptionInput"), true);
 });
