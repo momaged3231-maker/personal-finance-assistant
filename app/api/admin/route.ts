@@ -126,7 +126,7 @@ export async function POST(req: NextRequest) {
     if (!mapped) {
       return NextResponse.json({ error: "Invalid admin action" }, { status: 400 });
     }
-    const { userId: actorId, role: actorRole } = await requirePlatformAccess(mapped);
+    const { userId: actorId } = await requirePlatformAccess(mapped);
     const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || null;
 
     const reason = typeof body.reason === "string" ? body.reason.trim() : "";
