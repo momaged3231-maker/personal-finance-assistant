@@ -196,6 +196,17 @@ test("F12 regression: RPC and route both enforce subscription allowlists", () =>
   assert.equal(route.includes("validateSubscriptionInput"), true);
 });
 
+test("F5 completion: ProvidersTab writes ONLY via audited system-settings API, reads platform-first", () => {
+  const tab = readFileSync(join(root, "components/ProvidersTab.tsx"), "utf8");
+  assert.equal(tab.includes('action: "update_setting"'), false, "legacy admin-row write path must be gone");
+  assert.equal(tab.includes('action: "update_system_setting"'), true);
+  assert.equal(tab.includes("saveSystemSettings"), true);
+  const ai = readFileSync(join(root, "lib/ai.ts"), "utf8");
+  const sysIdx = ai.indexOf("const sys = await getSystemSettings()");
+  const legacyIdx = ai.indexOf("const settings = await getSettings(configOwnerId)");
+  assert.ok(sysIdx > 0 && legacyIdx > sysIdx, "system_settings must be read before legacy admin-row settings");
+});
+
 test("regression: schema has platform_role, audit_log, atomic RPCs with execute revoked from PUBLIC", () => {
   const schema = readFileSync(join(root, "supabase_schema.sql"), "utf8");
   assert.equal(schema.includes("platform_role TEXT"), true);

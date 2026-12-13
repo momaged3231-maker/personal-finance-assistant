@@ -89,7 +89,10 @@ export async function GET() {
         users,
         blockedDevices,
         liveVisitors,
-        systemSettings: redactSettings(await getSystemSettings()),
+        // Super admins manage provider keys, so they receive full values;
+        // every other role gets {} from shaping anyway (redaction is the
+        // defense-in-depth net if shaping ever changes).
+        systemSettings: role === "super_admin" ? await getSystemSettings() : redactSettings(await getSystemSettings()),
         auditRecent,
       },
       role
