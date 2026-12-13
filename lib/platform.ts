@@ -230,6 +230,53 @@ export function adminUnblockDevice(args: {
   });
 }
 
+// ---------------------------------------------------------------------------
+// Platform AI configuration keys (owner directive: super-admin only).
+// Provider keys/models/persona/tone are PLATFORM settings, never tenant data:
+// customers must not write them via the generic settings endpoint, and
+// secret-bearing keys must never be echoed back in settings payloads.
+// (`assistant_memory` is the customer's OWN memory notes — not platform config.)
+// ---------------------------------------------------------------------------
+
+const PLATFORM_AI_EXACT_KEYS = new Set([
+  "ai_provider",
+  "ai_model",
+  "ai_base_url",
+  "ai_api_key",
+  "openai_key",
+  "ai_fallbacks",
+  "ai_tone",
+  "assistant_name",
+  "assistant_persona",
+]);
+
+export function isPlatformAiConfigKey(key: string): boolean {
+  return PLATFORM_AI_EXACT_KEYS.has(key) || key.startsWith("ai_key_") || key.startsWith("ai_model_");
+}
+
+export function isSecretAiSettingKey(key: string): boolean {
+  return key.startsWith("ai_key_") || key === "ai_api_key" || key === "openai_key" || key === "ai_fallbacks";
+}
+
+/**
+ * Filter settings for the browser: secret AI keys are stripped for EVERYONE
+ * (super admins manage them via the audited platform-settings API, which
+ * returns full values only to super_admin); all other platform AI keys are
+ * additionally stripped for non-super roles.
+ */
+export function stripAiSettings(
+  settings: Record<string, string>,
+  opts: { superAdmin: boolean }
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(settings)) {
+    if (isSecretAiSettingKey(k)) continue;
+    if (!opts.superAdmin && isPlatformAiConfigKey(k)) continue;
+    out[k] = v;
+  }
+  return out;
+}
+
 export async function getAuditLog(limit = 50): Promise<Array<Record<string, unknown>>> {
   const { data, error } = await requireSupabase()
     .from("audit_log")

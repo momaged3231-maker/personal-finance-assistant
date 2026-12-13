@@ -223,6 +223,69 @@ test("F5 completion: ProvidersTab writes ONLY via audited system-settings API, r
   assert.ok(sysIdx > 0 && legacyIdx > sysIdx, "system_settings must be read before legacy admin-row settings");
 });
 
+test("owner directive: platform AI keys are super-admin only (classification + stripping)", async () => {
+  const { isPlatformAiConfigKey, isSecretAiSettingKey, stripAiSettings } = await import("../lib/platform");
+
+  for (const k of ["ai_provider", "ai_model", "ai_model_groq", "ai_base_url", "ai_key_openai", "ai_api_key", "openai_key", "ai_fallbacks", "ai_tone", "assistant_name", "assistant_persona"]) {
+    assert.equal(isPlatformAiConfigKey(k), true, k);
+  }
+  for (const k of ["assistant_memory", "monthly_salary", "currency_symbol", "maintenance_shop_cut"]) {
+    assert.equal(isPlatformAiConfigKey(k), false, k);
+  }
+  assert.equal(isSecretAiSettingKey("ai_key_openai"), true);
+  assert.equal(isSecretAiSettingKey("ai_fallbacks"), true, "fallback chain embeds raw keys");
+  assert.equal(isSecretAiSettingKey("ai_provider"), false);
+
+  const settings = {
+    ai_provider: "openrouter",
+    ai_key_openai: "sk-secret",
+    ai_fallbacks: '[{"apiKey":"sk-x"}]',
+    ai_tone: "friendly",
+    assistant_name: "صحبي",
+    assistant_memory: "my own notes",
+    monthly_salary: "15000",
+  };
+  // Non-super: ALL platform AI keys gone, personal keys preserved.
+  assert.deepEqual(stripAiSettings(settings, { superAdmin: false }), {
+    assistant_memory: "my own notes",
+    monthly_salary: "15000",
+  });
+  // Super: secrets still stripped from generic settings payloads; persona/config names remain.
+  assert.deepEqual(stripAiSettings(settings, { superAdmin: true }), {
+    ai_provider: "openrouter",
+    ai_tone: "friendly",
+    assistant_name: "صحبي",
+    assistant_memory: "my own notes",
+    monthly_salary: "15000",
+  });
+});
+
+test("owner directive regression: finance settings endpoint blocks/strips AI keys; knowledge+ai-test are super-only", () => {
+  const finance = readFileSync(join(root, "app/api/finance/route.ts"), "utf8");
+  assert.equal(finance.includes("isPlatformAiConfigKey"), true);
+  assert.equal(finance.includes("isSecretAiSettingKey"), true);
+  assert.equal(finance.includes("stripAiSettings"), true);
+  for (const rel of ["app/api/knowledge/route.ts", "app/api/ai/test/route.ts"]) {
+    const src = readFileSync(join(root, rel), "utf8");
+    assert.equal(src.includes('requirePlatformAccess("system_setting")'), true, rel);
+    assert.equal(src.includes("isCurrentUserAdmin"), false, rel);
+  }
+  const ai = readFileSync(join(root, "lib/ai.ts"), "utf8");
+  assert.equal(ai.includes("sysSettings.assistant_name"), true, "persona resolves platform-first");
+  assert.equal(ai.includes("customPersona ? `"), true, "custom persona is actually injected into the prompt");
+  assert.equal(ai.includes("aiTone ? `"), true, "tone is actually injected into the prompt");
+});
+
+test("owner directive UI: AI/providers tabs render only for super admin; personal memory stays customer-owned", () => {
+  const settings = readFileSync(join(root, "app/settings/page.tsx"), "utf8");
+  assert.equal(settings.includes('activeTab === "providers" && isSuperAdmin'), true);
+  assert.equal(settings.includes('activeTab === "ai" && isSuperAdmin'), true);
+  assert.equal(settings.includes('activeTab === "providers" && isAdmin'), false);
+  // The customer's own assistant-memory notes remain available in Personal tab:
+  assert.equal(settings.includes("ذاكرة المساعد عني"), true);
+  assert.equal(settings.includes("assistant_memory"), true);
+});
+
 test("regression: schema has platform_role, audit_log, atomic RPCs with execute revoked from PUBLIC", () => {
   const schema = readFileSync(join(root, "supabase_schema.sql"), "utf8");
   assert.equal(schema.includes("platform_role TEXT"), true);

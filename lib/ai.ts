@@ -1883,10 +1883,13 @@ export async function processAssistantMessage(userPrompt: string, userId: number
       const memorySummary = await getLatestMemorySummary(userId);
       const userMemoryNotes = await getUserMemoryNotes(userId);
 
-      // Persona: the admin-configured name + custom instructions (admin-wide)
+      // Persona: platform-owned (system_settings first, legacy admin row as
+      // fallback) — name, custom instructions and tone are injected below.
+      const sysSettings = await getSystemSettings().catch(() => ({} as Record<string, string>));
       const adminSettings = await getSettings(await getAiConfigOwnerId(userId));
-      const assistantName = adminSettings.assistant_name || "صحبي";
-      const customPersona = String(adminSettings.assistant_persona || "").trim();
+      const assistantName = sysSettings.assistant_name || adminSettings.assistant_name || "صحبي";
+      const customPersona = String(sysSettings.assistant_persona || adminSettings.assistant_persona || "").trim();
+      const aiTone = String(sysSettings.ai_tone || adminSettings.ai_tone || "").trim();
 
       const systemPrompt = `أنت "${assistantName}" — المساعد المالي الشخصي الذكي لواحد مصري ("${assistantName}" بدل ما ينادى "مساعدك المالي اليومي").
 اللغة: مصري ودي وسريع وفاهم طبيعة المصاريف في مصر (القهوة، السجائر، البنزين، السوبرماركت، فودافون كاش، العمولات، المرتب).
@@ -1914,6 +1917,8 @@ export async function processAssistantMessage(userPrompt: string, userId: number
 ${memorySummary ? `- ذاكرة طويلة المدى (ملخص محادثات قديمة): ${memorySummary.summary.replace(/\n/g, " | ").slice(0, 1500)}` : ""}
 ${userMemoryNotes ? `- ملاحظات المستخدم عن نفسه (ذاكرة دائمة كتبها بنفسه): ${userMemoryNotes.replace(/\n/g, " | ")}` : ""}
 ${knowledgeHits.length > 0 ? `- معرفة من قاعدة المعرفة (استخدمها لو وثّقت السؤال):\n${knowledgeHits.map((h: { title: string; content: string }) => `  • [${h.title}] ${h.content.replace(/\n/g, " ")}`).join("\n")}` : ""}
+${customPersona ? `- تعليمات إضافية من إدارة المنصة عن شخصيتك وأسلوبك: ${customPersona.replace(/\n/g, " | ")}` : ""}
+${aiTone ? `- أسلوب الرد المطلوب من إدارة المنصة: ${aiTone.replace(/\n/g, " | ")}` : ""}
 
 القواعد الإلزامية:
 1. لو المستخدم طلب تسجيل عملية مالية (مصروف / دخل / تحويل) أو إدارة مالية (دين / هدف ادخار / فاتورة دورية / حد ميزانية / حذف أو تصحيح عملية):

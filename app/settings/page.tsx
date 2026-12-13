@@ -95,6 +95,9 @@ export default function SettingsPage() {
   const [googleLinked, setGoogleLinked] = useState(false);
   const [personalSaving, setPersonalSaving] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
+  // AI provider/persona/conversation configuration is platform-owned:
+  // visible and editable ONLY by the super admin (owner directive).
+  const [isSuperAdmin, setIsSuperAdmin] = useState(false);
 
   // Apply finance data from API to state
   function applyFinanceData(data: { accounts?: Account[]; categories?: Category[]; settings?: Record<string, string> }) {
@@ -179,7 +182,13 @@ export default function SettingsPage() {
         ]);
         if (active && authRes.ok) {
           const authData = await authRes.json();
-          if (active) setIsAdmin(Boolean(authData.user?.is_admin));
+          if (active) {
+            setIsAdmin(Boolean(authData.user?.is_admin));
+            setIsSuperAdmin(
+              authData.user?.platform_role === "super_admin" ||
+                (Boolean(authData.user?.is_admin) && !authData.user?.platform_role)
+            );
+          }
         }
         if (active && personalRes.ok) {
           const data = await personalRes.json();
@@ -303,9 +312,9 @@ export default function SettingsPage() {
     }
   }
 
-  // Load knowledge base docs (admin only)
+  // Load knowledge base docs (super admin only — platform corpus curation)
   useEffect(() => {
-    if (!isAdmin) return;
+    if (!isSuperAdmin) return;
     let active = true;
     (async () => {
       try {
@@ -319,7 +328,7 @@ export default function SettingsPage() {
       }
     })();
     return () => { active = false; };
-  }, [isAdmin]);
+  }, [isSuperAdmin]);
 
   // Knowledge base (admin): save a doc + delete
   async function handleSaveKnowledgeDoc() {
@@ -520,8 +529,8 @@ export default function SettingsPage() {
           { id: "finance", label: "الرواتب والعمولات", icon: Coins },
           { id: "accounts", label: "إدارة الحسابات", icon: Wallet },
           { id: "categories", label: "التصنيفات", icon: Tags },
-          // AI provider settings are admin-only
-          ...(isAdmin
+          // AI provider/persona settings are SUPER-admin only (owner directive)
+          ...(isSuperAdmin
             ? [
                 { id: "ai", label: "المساعد الذكي", icon: Bot },
                 { id: "providers", label: "المزودين", icon: Server },
@@ -825,8 +834,8 @@ export default function SettingsPage() {
         </div>
       )}
 
-      {/* TAB 5: AI SETTINGS */}
-      {activeTab === "ai" && (
+      {/* TAB 5: AI SETTINGS (super admin only) */}
+      {activeTab === "ai" && isSuperAdmin && (
         <div className="glass-card p-6 rounded-3xl space-y-5">
           <h2 className="text-base font-bold text-white flex items-center gap-2">
             <Bot className="w-5 h-5 text-indigo-400" />
@@ -1011,7 +1020,7 @@ export default function SettingsPage() {
         </div>
       )}
 
-      {activeTab === "providers" && isAdmin && <ProvidersTab notify={notify} />}
+      {activeTab === "providers" && isSuperAdmin && <ProvidersTab notify={notify} />}
 
       {/* TAB 6: PERSONAL INFO */}
       {activeTab === "personal" && (

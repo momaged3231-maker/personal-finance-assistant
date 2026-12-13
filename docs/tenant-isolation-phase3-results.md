@@ -114,6 +114,31 @@ schema guards) · `tsc` clean · build passes · lint at pre-existing baseline.
   in production remains a separately approved operation (column not yet
   migrated in prod).
 
+## Owner directive addendum — AI configuration is super-admin only
+
+Per owner instruction (customers get a finance product, not platform machinery):
+
+- **Finance settings endpoint**: secret AI keys (`ai_key_*`, `ai_api_key`,
+  `openai_key`, `ai_fallbacks`) can no longer be written through the generic
+  `update_setting` action by **anyone** (super included — they use the audited
+  system-settings RPC); other platform AI keys (provider/model/base URL,
+  tone, assistant name/persona) are writable only by super_admin. GET responses
+  strip secret keys for all roles and all platform AI keys for non-super
+  roles (the customer's own `assistant_memory` notes and financial settings remain).
+- **Knowledge base + provider testing**: gated to the `system_setting`
+  platform action (super_admin only), down from any-admin.
+- **Settings UI**: the المساعد الذكي والمزودين tabs render only for super_admin;
+  the customer's personal assistant-memory stays in the Personal tab.
+- **Persona actually applied**: name/persona/tone now resolve
+  `system_settings` first (legacy admin row fallback) and are injected into
+  the assistant system prompt — previously `customPersona`/`ai_tone` were
+  computed nowhere (dead settings).
+
+Live staging verification (real app + PostgREST): customer gets 403 on secret/
+tone/persona writes, 200 on own memory; customer settings payload contains no
+AI keys; support (non-super platform role) equally denied; super writes persona
+(200) while secret writes via finance remain 403 and GET strips them even for super.
+
 ## Remaining (explicit)
 
 - **F1 production exposure**: fix proven on staging; applying the grants/view

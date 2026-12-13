@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireActiveUserId, isCurrentUserAdmin } from "@/lib/auth";
+import { requirePlatformAccess } from "@/lib/auth";
 import { isRateLimited } from "@/lib/rate-limit";
 import {
   ingestKnowledgeDoc,
@@ -7,14 +7,23 @@ import {
   deleteKnowledgeDoc,
 } from "@/lib/knowledge";
 
+/**
+ * Knowledge-base curation is platform configuration (super admin only,
+ * owner directive): the corpus shapes every tenant's assistant answers.
+ * Mapped to the "system_setting" platform action (super_admin only).
+ */
+async function requireSuperAdmin(): Promise<number> {
+  const { userId } = await requirePlatformAccess("system_setting");
+  return userId;
+}
+
 export async function GET() {
   try {
-    if (!(await isCurrentUserAdmin())) {
-      return NextResponse.json({ error: "هذا الإجراء متاح للإدارة فقط" }, { status: 403 });
-    }
+    await requireSuperAdmin();
     const docs = await listKnowledgeDocs();
     return NextResponse.json({ docs });
   } catch (error: unknown) {
+    if (error instanceof Response) return error;
     const msg = error instanceof Error ? error.message : "تعذر تحميل قاعدة المعرفة";
     return NextResponse.json({ error: msg }, { status: 500 });
   }
@@ -22,16 +31,7 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
-    let userId: number;
-    try {
-      userId = await requireActiveUserId();
-    } catch (e) {
-      if (e instanceof Response) return e;
-      throw e;
-    }
-    if (!(await isCurrentUserAdmin())) {
-      return NextResponse.json({ error: "هذا الإجراء متاح للإدارة فقط" }, { status: 403 });
-    }
+    const userId = await requireSuperAdmin();
     if (isRateLimited(`knowledge:${userId}`, 20, 60 * 1000)) {
       return NextResponse.json({ error: "طلبات كثيرة جداً. حاول بعد قليل." }, { status: 429 });
     }
@@ -54,6 +54,7 @@ export async function POST(req: NextRequest) {
     const { docId, chunksCount } = await ingestKnowledgeDoc(title, content, source, userId);
     return NextResponse.json({ success: true, docId, chunksCount });
   } catch (error: unknown) {
+    if (error instanceof Response) return error;
     const msg = error instanceof Error ? error.message : "تعذر حفظ المستند";
     return NextResponse.json({ error: msg }, { status: 500 });
   }
@@ -61,9 +62,7 @@ export async function POST(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   try {
-    if (!(await isCurrentUserAdmin())) {
-      return NextResponse.json({ error: "هذا الإجراء متاح للإدارة فقط" }, { status: 403 });
-    }
+    await requireSuperAdmin();
     const id = Number(new URL(req.url).searchParams.get("id"));
     if (!id || isNaN(Number(id))) {
       return NextResponse.json({ error: "معرّف المستند مطلوب" }, { status: 400 });
@@ -71,6 +70,7 @@ export async function DELETE(req: NextRequest) {
     await deleteKnowledgeDoc(id);
     return NextResponse.json({ success: true });
   } catch (error: unknown) {
+    if (error instanceof Response) return error;
     const msg = error instanceof Error ? error.message : "تعذر حذف المستند";
     return NextResponse.json({ error: msg }, { status: 500 });
   }
