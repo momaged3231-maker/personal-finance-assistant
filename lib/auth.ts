@@ -1,8 +1,22 @@
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
+import { createHash } from "crypto";
 import { requireSupabase } from "./supabase";
 import { verifyValue } from "./cookie-sign";
-import { parseSessionCookieValue, sessionVersionMatches, type SessionCookiePayload } from "./session";
-import { evaluateAdminAccess, evaluateUserAccess } from "./subscription";
+import {
+  parseImpersonationCookieValue,
+  parseSessionCookieValue,
+  sessionVersionMatches,
+  type ImpersonationCookiePayload,
+  type SessionCookiePayload,
+} from "./session";
+import {
+  evaluateAdminAccess,
+  evaluatePlatformAccess,
+  evaluateUserAccess,
+  resolvePlatformRole,
+  type PlatformAction,
+  type PlatformRole,
+} from "./subscription";
 import { getSessionVersion } from "./user-session";
 import { UserRecord } from "./types";
 
@@ -42,9 +56,58 @@ export async function getBaseSession(): Promise<SessionCookiePayload | null> {
   return readCookiePayload("finance_user_id");
 }
 
-/** The impersonation target, if an admin session cookie pair is present. */
-export async function getImpersonationSession(): Promise<SessionCookiePayload | null> {
-  return readCookiePayload("finance_impersonate_user_id");
+/**
+ * True when this device id is on the admin blocklist (Phase 3.1/F8).
+ * FAIL-CLOSED: a database error during the check THROWS rather than
+ * returning false — callers must not silently admit an unchecked device.
+ */
+export async function isDeviceBlocked(deviceId: string | null | undefined): Promise<boolean> {
+  if (!deviceId) return false;
+  const { data, error } = await requireSupabase()
+    .from("blocked_devices")
+    .select("device_id")
+    .eq("device_id", deviceId)
+    .maybeSingle();
+  if (error) throw new Error(`device block check unavailable: ${error.message}`);
+  return Boolean(data);
+}
+
+/** Stable short fingerprint of a device id for session binding (never the raw id). */
+export function deviceFingerprint(deviceId: string): string {
+  return createHash("sha256").update(deviceId).digest("hex").slice(0, 16);
+}
+
+/** Device id presented by the current request (offline layer injects x-device-id). */
+export async function getPresentedDeviceId(): Promise<string | null> {
+  try {
+    const v = (await headers()).get("x-device-id");
+    return v && v.trim() ? v.trim().slice(0, 128) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Persist the browser device id on the user row at login/register (best-effort). */
+export async function persistUserDeviceId(userId: number, deviceId: unknown): Promise<void> {
+  if (typeof deviceId !== "string" || !deviceId.trim()) return;
+  await requireSupabase()
+    .from("users")
+    .update({ device_id: deviceId.trim().slice(0, 128) })
+    .eq("id", userId);
+}
+
+/**
+ * The active impersonation target (governed: `imp:<id>:<expiresAt>` payload,
+ * already expiry-checked). Legacy bare impersonation cookies parse to null —
+ * governed impersonations must be started fresh with reason + TTL.
+ */
+export async function getImpersonationSession(): Promise<ImpersonationCookiePayload | null> {
+  try {
+    const cookieStore = await cookies();
+    return parseImpersonationCookieValue(verifyValue(cookieStore.get("finance_impersonate_user_id")?.value));
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -109,8 +172,24 @@ export async function requireActiveUser(): Promise<ActiveUserContext> {
   // Every protected request re-validates the session version server-side, so
   // logout / password change / block / admin reset kill stolen cookies too.
   if (!sessionVersionMatches(base.version, getSessionVersion(baseUser))) throw unauthorized();
+  // Device block enforcement (F8): a blocked device loses access immediately,
+  // even with an otherwise-valid session — checked on every protected request.
+  // Fail-closed: isDeviceBlocked throws on DB error (propagates as 500, never a pass).
+  const presentedDeviceId = await getPresentedDeviceId();
+  if (await isDeviceBlocked(presentedDeviceId || baseUser.device_id)) throw forbidden();
+  // Session-device binding: if this cookie was issued bound to a device
+  // fingerprint, requests presenting a DIFFERENT device are rejected (a
+  // stolen cookie replayed from another browser profile does not work).
+  // Requests with no presented device (non-browser clients) fall back to the
+  // stored-device blocklist check above.
+  if (base.deviceFingerprint && presentedDeviceId) {
+    if (deviceFingerprint(presentedDeviceId) !== base.deviceFingerprint) throw forbidden();
+  }
 
-  const impersonating = Boolean(impersonate && baseUser.is_admin);
+  const baseRole = resolvePlatformRole(baseUser);
+  const impersonating = Boolean(
+    impersonate && (baseRole === "super_admin" || baseRole === "support_admin")
+  );
   if (impersonating) {
     // The admin's own account must still be in good standing.
     if (!evaluateUserAccess(baseUser).allowed) throw forbidden();
@@ -146,6 +225,35 @@ export async function isCurrentUserAdmin(): Promise<boolean> {
     isImpersonating: Boolean(impersonate),
     sessionVersionValid: sessionVersionMatches(base.version, getSessionVersion(user)),
   });
+}
+
+function platformForbidden(): Response {
+  return new Response(
+    JSON.stringify({ error: "صلاحيات المنصة غير كافية لهذا الإجراء", unauthenticated: true }),
+    { status: 403, headers: { "Content-Type": "application/json" } }
+  );
+}
+
+/**
+ * Platform-role gate for Super Admin operations (Phase 3). Enforces, server
+ * side on every call: valid base session (version match), not impersonating,
+ * account in good standing, and the resolved platform role allowed for the
+ * action (see PLATFORM_ACTION_ROLES). Throws Web Response 401/403.
+ */
+export async function requirePlatformAccess(
+  action: PlatformAction
+): Promise<{ userId: number; role: PlatformRole }> {
+  const base = await getBaseSession();
+  if (!base) throw unauthorized();
+  const impersonate = await getImpersonationSession();
+  const user = await getUserById(base.userId);
+  if (!user) throw unauthorized();
+  const allowed = evaluatePlatformAccess(user, action, {
+    isImpersonating: Boolean(impersonate),
+    sessionVersionValid: sessionVersionMatches(base.version, getSessionVersion(user)),
+  });
+  if (!allowed) throw platformForbidden();
+  return { userId: user.id, role: resolvePlatformRole(user) as PlatformRole };
 }
 
 /**

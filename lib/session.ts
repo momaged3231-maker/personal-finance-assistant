@@ -16,11 +16,26 @@ export interface SessionCookiePayload {
   userId: number;
   /** null for legacy numeric cookies; treat as 0 when comparing. */
   version: number | null;
+  /**
+   * Hex fingerprint of the device this session was issued to (optional
+   * third segment). When present, requests must present the same device
+   * (via x-device-id header) or they are rejected — binds stolen cookies
+   * to a foreign browser context.
+   */
+  deviceFingerprint?: string | null;
 }
 
-export function formatSessionCookieValue(userId: number, sessionVersion: number): string {
+export function formatSessionCookieValue(
+  userId: number,
+  sessionVersion: number,
+  deviceFingerprint?: string | null
+): string {
   const version = Number.isSafeInteger(sessionVersion) && sessionVersion > 0 ? sessionVersion : 0;
-  return `${userId}:${version}`;
+  const fp =
+    typeof deviceFingerprint === "string" && /^[a-f0-9]{16}$/.test(deviceFingerprint)
+      ? deviceFingerprint
+      : null;
+  return fp ? `${userId}:${version}:${fp}` : `${userId}:${version}`;
 }
 
 export function parseSessionCookieValue(
@@ -29,14 +44,46 @@ export function parseSessionCookieValue(
   if (!payload) return null;
   if (/^\d+$/.test(payload)) {
     const userId = Number(payload);
-    return Number.isSafeInteger(userId) && userId > 0 ? { userId, version: null } : null;
+    return Number.isSafeInteger(userId) && userId > 0
+      ? { userId, version: null, deviceFingerprint: null }
+      : null;
   }
-  const match = payload.match(/^(\d+):(\d+)$/);
+  const match = payload.match(/^(\d+):(\d+)(?::([a-f0-9]{16}))?$/);
   if (!match) return null;
   const userId = Number(match[1]);
   const version = Number(match[2]);
   if (!Number.isSafeInteger(userId) || userId <= 0 || !Number.isSafeInteger(version)) return null;
-  return { userId, version };
+  return { userId, version, deviceFingerprint: match[3] ?? null };
+}
+
+export interface ImpersonationCookiePayload {
+  userId: number;
+  expiresAt: number;
+}
+
+/**
+ * Impersonation cookie payload format (HMAC-signed like session cookies):
+ *   "imp:<targetUserId>:<expiresAtMs>"
+ * Governed impersonation (Phase 3): always carries an explicit expiry.
+ * Legacy bare-numeric impersonation cookies return null here (expired by
+ * policy) — admins must start a fresh, reasoned, TTL-bound impersonation.
+ */
+export function formatImpersonationCookieValue(userId: number, expiresAtMs: number): string {
+  return `imp:${userId}:${expiresAtMs}`;
+}
+
+export function parseImpersonationCookieValue(
+  payload: string | null | undefined,
+  nowMs: number = Date.now()
+): ImpersonationCookiePayload | null {
+  if (!payload) return null;
+  const match = payload.match(/^imp:(\d+):(\d+)$/);
+  if (!match) return null;
+  const userId = Number(match[1]);
+  const expiresAt = Number(match[2]);
+  if (!Number.isSafeInteger(userId) || userId <= 0 || !Number.isSafeInteger(expiresAt)) return null;
+  if (expiresAt <= nowMs) return null;
+  return { userId, expiresAt };
 }
 
 /** Legacy cookies (version null) count as version 0. */

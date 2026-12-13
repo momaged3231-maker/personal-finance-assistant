@@ -30,7 +30,7 @@ const GATES: Record<string, { marker: string; why: string }> = {
   "app/api/marketing/profile/route.ts": { marker: "requireActiveUserId", why: "session+entitlement" },
   "app/api/push/subscribe/route.ts": { marker: "requireActiveUserId", why: "session+entitlement" },
   "app/api/knowledge/route.ts": { marker: "isCurrentUserAdmin", why: "admin-only knowledge management" },
-  "app/api/admin/route.ts": { marker: "isCurrentUserAdmin", why: "admin-only user/system management" },
+  "app/api/admin/route.ts": { marker: "requirePlatformAccess", why: "platform-role-gated user/system management with atomic audit RPCs" },
   "app/api/ai/test/route.ts": { marker: "isCurrentUserAdmin", why: "admin-only provider testing (uses caller-supplied keys)" },
   "app/api/supabase/route.ts": { marker: "isCurrentUserAdmin", why: "admin-only diagnostics" },
   "app/api/cron/bills/route.ts": { marker: "isCronAuthorized", why: "Bearer CRON_SECRET, fail-closed" },

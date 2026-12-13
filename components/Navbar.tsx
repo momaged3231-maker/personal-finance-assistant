@@ -264,14 +264,23 @@ export default function Navbar() {
                 </Link>
               )}
 
-              {(session?.user?.is_admin || session?.user?.id === 1) && (
-                <Link
-                  href="/admin"
-                  className="px-2.5 py-1.5 rounded-xl bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/30 text-xs font-bold transition-all flex items-center gap-1"
-                  title="لوحة تحكم الإدارة العليا"
-                >
-                  <span>الأدمن</span>
-                </Link>
+              {(session?.user?.is_admin || session?.user?.platform_role || session?.user?.id === 1) && (
+                <>
+                  <Link
+                    href="/admin"
+                    className="px-2.5 py-1.5 rounded-xl bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/30 text-xs font-bold transition-all flex items-center gap-1"
+                    title="لوحة تحكم الإدارة العليا"
+                  >
+                    <span>الأدمن</span>
+                  </Link>
+                  <Link
+                    href="/super-admin"
+                    className="px-2.5 py-1.5 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 text-xs font-bold transition-all flex items-center gap-1"
+                    title="مركز تحكم المنصة — أدوار وتدقيق"
+                  >
+                    <span>المنصة</span>
+                  </Link>
+                </>
               )}
 
               {/* User Session Pill */}

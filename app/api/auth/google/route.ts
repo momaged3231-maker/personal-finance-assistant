@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { randomBytes } from "crypto";
 import { cookies } from "next/headers";
-import { getUserByEmail, getSessionVersion } from "@/lib/auth";
+import { getUserByEmail, getSessionVersion, isDeviceBlocked, persistUserDeviceId, deviceFingerprint } from "@/lib/auth";
 import { formatSessionCookieValue } from "@/lib/session";
 import { requireSupabase } from "@/lib/supabase";
 import { signValue } from "@/lib/cookie-sign";
@@ -41,6 +41,13 @@ export async function POST(req: NextRequest) {
     }
 
     const verifiedEmail = tokenResult.user.email.toLowerCase();
+    const googleDeviceId = typeof body.deviceId === "string" ? body.deviceId : undefined;
+    if (await isDeviceBlocked(googleDeviceId)) {
+      return NextResponse.json(
+        { error: "هذا الجهاز محظور من الدخول إلى النظام. تواصل مع الإدارة." },
+        { status: 403 }
+      );
+    }
 
     const meta = tokenResult.user.user_metadata || {};
     const googleName =
@@ -106,11 +113,24 @@ export async function POST(req: NextRequest) {
         { status: 403 }
       );
     }
+    if (await isDeviceBlocked(user.device_id)) {
+      return NextResponse.json(
+        { error: "هذا الجهاز محظور من الدخول إلى النظام. تواصل مع الإدارة." },
+        { status: 403 }
+      );
+    }
+    await persistUserDeviceId(user.id, googleDeviceId);
 
     const cookieStore = await cookies();
     cookieStore.set(
       "finance_user_id",
-      signValue(formatSessionCookieValue(user.id, getSessionVersion(user))),
+      signValue(
+        formatSessionCookieValue(
+          user.id,
+          getSessionVersion(user),
+          googleDeviceId || user.device_id ? deviceFingerprint(googleDeviceId || (user.device_id as string)) : undefined
+        )
+      ),
       {
         path: "/",
         httpOnly: true,

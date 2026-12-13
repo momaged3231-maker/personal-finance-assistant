@@ -223,7 +223,10 @@ export function calculateNextDueDate(currentDue: string, frequency: RecurringBil
  * Advance a bill to its next due date (called after payment or cron)
  * Returns the updated bill or null if it should be deactivated (past end_date)
  */
-export async function advanceRecurringBill(bill: RecurringBill): Promise<RecurringBill | null> {
+export async function advanceRecurringBill(bill: RecurringBill, userId: number): Promise<RecurringBill | null> {
+  if (!userId || !Number.isSafeInteger(userId) || userId <= 0) {
+    throw new RangeError("advanceRecurringBill requires the owning userId (tenant scope)");
+  }
   const client = requireSupabase();
 
   const nextDue = calculateNextDueDate(bill.next_due_date, bill.frequency, bill.day_of_month);
@@ -235,7 +238,8 @@ export async function advanceRecurringBill(bill: RecurringBill): Promise<Recurri
     await client
       .from("recurring_bills")
       .update({ is_active: false, updated_at: new Date().toISOString() })
-      .eq("id", bill.id);
+      .eq("id", bill.id)
+      .eq("user_id", userId);
     return null;
   }
 
@@ -245,6 +249,7 @@ export async function advanceRecurringBill(bill: RecurringBill): Promise<Recurri
     .from("recurring_bills")
     .update({ next_due_date: finalDue, updated_at: new Date().toISOString() })
     .eq("id", bill.id)
+    .eq("user_id", userId)
     .select()
     .single();
 
@@ -353,7 +358,7 @@ export async function processDailyBills(userId: number): Promise<{
       }
 
       // Advance to next due date
-      const next = await advanceRecurringBill(bill);
+      const next = await advanceRecurringBill(bill, bill.user_id);
       if (next) advanced++;
     } catch (e) {
       errors.push(`${bill.name}: ${e instanceof Error ? e.message : "خطأ غير معروف"}`);

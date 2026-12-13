@@ -18,6 +18,7 @@ import {
   Crown,
 } from "lucide-react";
 import GoogleAuthButton from "@/components/GoogleAuthButton";
+import { getOrCreateDeviceId } from "@/lib/device";
 
 function SignupForm() {
   const searchParams = useSearchParams();
@@ -68,6 +69,7 @@ function SignupForm() {
           password,
           phone,
           plan,
+          deviceId: getOrCreateDeviceId() ?? undefined,
         }),
       });
 

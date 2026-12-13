@@ -45,14 +45,25 @@ export default function ProvidersTab({
   const effectiveModel = (p: AiProvider) => models[p.id] || p.model;
   const inChain = (p: AiProvider) => fallbacks.some((f) => f.provider === p.id);
 
-  async function updateSetting(key: string, value: string): Promise<boolean> {
+  // Phase 3.1/F5 completion: provider config is PLATFORM-owned settings,
+  // written only via the audited super-admin RPC (never the admin's tenant
+  // settings row). One reason prompt per user action, reused for all pairs.
+  function promptReason(defaultText = "تحديث إعدادات مزود AI"): string | null {
+    const r = window.prompt("سبب التغيير (يُسجل في سجل التدقيق):", defaultText);
+    return r && r.trim().length >= 3 ? r.trim() : null;
+  }
+
+  async function saveSystemSettings(pairs: Array<[string, string]>, reason: string): Promise<boolean> {
     try {
-      const res = await fetch("/api/finance", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "update_setting", key, value }),
-      });
-      return res.ok;
+      for (const [key, value] of pairs) {
+        const res = await fetch("/api/admin", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "update_system_setting", key, value, description: key, reason }),
+        });
+        if (!res.ok) return false;
+      }
+      return true;
     } catch {
       return false;
     }
@@ -62,10 +73,13 @@ export default function ProvidersTab({
     let active = true;
     (async () => {
       try {
-        const res = await fetch("/api/finance");
-        if (res.ok && active) {
-          const data = await res.json();
-          const s: Record<string, string> = data.settings || {};
+        const [finRes, admRes] = await Promise.all([fetch("/api/finance"), fetch("/api/admin")]);
+        if (finRes.ok && active) {
+          const data = await finRes.json();
+          const legacy: Record<string, string> = data.settings || {};
+          const sys: Record<string, string> = admRes.ok ? (await admRes.json()).systemSettings || {} : {};
+          // Platform settings (system_settings) win; legacy admin-row values are fallback.
+          const s: Record<string, string> = { ...legacy, ...sys };
           const p = s.ai_provider || "openrouter";
           const k: Record<string, string> = {};
           const m: Record<string, string> = {};
@@ -90,8 +104,13 @@ export default function ProvidersTab({
               }
             }
           }
-          if (s.ai_api_key && !s[`ai_key_${p}`]) {
-            updateSetting(`ai_key_${p}`, s.ai_api_key);
+          // One-time migration of the legacy shared key into platform settings
+          // (audited system-setting writes; no prompt — system-initiated).
+          if (legacy.ai_api_key && !sys[`ai_key_${p}`]) {
+            void saveSystemSettings(
+              [[`ai_key_${p}`, legacy.ai_api_key]],
+              "ترحيل تلقائي: مفتاح قديم من إعدادات الأدمن إلى إعدادات المنصة"
+            );
           }
         }
       } catch {
@@ -132,10 +151,10 @@ export default function ProvidersTab({
         notify("مفيش تغييرات لحفظها", "error");
         return;
       }
-      for (const [k, v] of pairs) {
-        const ok = await updateSetting(k, v);
-        if (!ok) throw new Error("فشل حفظ إعدادات المزود");
-      }
+      const reason = promptReason(`حفظ إعدادات ${p.label}`);
+      if (!reason) return;
+      const ok = await saveSystemSettings(pairs, reason);
+      if (!ok) throw new Error("فشل حفظ إعدادات المزود");
       setKeys((prev) => ({ ...prev, [p.id]: key || prev[p.id] || "" }));
       setModels((prev) => ({ ...prev, [p.id]: model }));
       if (asPrimary) setPrimary(p.id);
@@ -144,7 +163,7 @@ export default function ProvidersTab({
           f.provider === p.id ? { ...f, apiKey: key, model } : f
         );
         setFallbacks(next);
-        await updateSetting("ai_fallbacks", JSON.stringify(next));
+        await saveSystemSettings([["ai_fallbacks", JSON.stringify(next)]], reason);
       }
       notify(asPrimary ? `${p.label} بقى المزود الأساسي` : `تم حفظ إعدادات ${p.label}`);
     } catch (e) {
@@ -166,8 +185,10 @@ export default function ProvidersTab({
           { provider: p.id, baseUrl: p.baseUrl, apiKey: key, model: effectiveModel(p) },
         ]
       : fallbacks.filter((f) => f.provider !== p.id);
+    const reason = promptReason(enable ? `إضافة ${p.label} لسلسلة الاحتياط` : `إخراج ${p.label} من سلسلة الاحتياط`);
+    if (!reason) return;
     setFallbacks(next);
-    const ok = await updateSetting("ai_fallbacks", JSON.stringify(next));
+    const ok = await saveSystemSettings([["ai_fallbacks", JSON.stringify(next)]], reason);
     if (!ok) {
       notify("فشل حفظ السلسلة", "error");
       return;

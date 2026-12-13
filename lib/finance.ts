@@ -1,7 +1,7 @@
 import { requireSupabase } from "./supabase";
 import { hashPassword } from "./password";
 import { assertPiastres, egpToPiastresStrict } from "./money";
-import { bumpSessionVersion } from "./user-session";
+import { bumpSessionVersion, requireTenantUserId } from "./user-session";
 import {
   Account,
   Transaction,
@@ -51,7 +51,8 @@ function attachAccountNames(
 }
 
 // Get all accounts with dynamically computed real-time balances for a specific user
-export async function getAccounts(userId = 1): Promise<Account[]> {
+export async function getAccounts(userId: number): Promise<Account[]> {
+  userId = requireTenantUserId(userId);
   const client = requireSupabase();
 
   const { data: accounts, error: accError } = await client
@@ -92,7 +93,8 @@ export async function getAccounts(userId = 1): Promise<Account[]> {
 }
 
 // Get summary for a specific day
-export async function getDailySummary(dateStr = getTodayDateString(), userId = 1): Promise<DailySummary> {
+export async function getDailySummary(dateStr = getTodayDateString(), userId: number): Promise<DailySummary> {
+  userId = requireTenantUserId(userId);
   const client = requireSupabase();
   const { data, error } = await client
     .from("transactions")
@@ -121,7 +123,8 @@ export async function getDailySummary(dateStr = getTodayDateString(), userId = 1
 }
 
 // Get monthly summary (YYYY-MM)
-export async function getMonthlySummary(monthStr?: string, userId = 1): Promise<MonthlySummary> {
+export async function getMonthlySummary(monthStr: string | undefined, userId: number): Promise<MonthlySummary> {
+  userId = requireTenantUserId(userId);
   const client = requireSupabase();
   const currentMonth = monthStr || getTodayDateString().substring(0, 7);
   const { start, end } = monthBounds(currentMonth);
@@ -161,7 +164,8 @@ export async function getMonthlySummary(monthStr?: string, userId = 1): Promise<
 }
 
 // Get recent transactions with account names
-export async function getRecentTransactions(limit = 10, userId = 1): Promise<Transaction[]> {
+export async function getRecentTransactions(limit = 10, userId: number): Promise<Transaction[]> {
+  userId = requireTenantUserId(userId);
   const client = requireSupabase();
   const { data, error } = await client
     .from("transactions")
@@ -177,7 +181,8 @@ export async function getRecentTransactions(limit = 10, userId = 1): Promise<Tra
 }
 
 // Get transactions for a specific date or month
-export async function getTransactionsByDate(dateStr: string, userId = 1): Promise<Transaction[]> {
+export async function getTransactionsByDate(dateStr: string, userId: number): Promise<Transaction[]> {
+  userId = requireTenantUserId(userId);
   const client = requireSupabase();
   const { data, error } = await client
     .from("transactions")
@@ -192,7 +197,8 @@ export async function getTransactionsByDate(dateStr: string, userId = 1): Promis
 }
 
 // Get expense breakdown by category for date range or month
-export async function getExpenseCategoriesBreakdown(monthStr?: string, userId = 1) {
+export async function getExpenseCategoriesBreakdown(monthStr: string | undefined, userId: number) {
+  userId = requireTenantUserId(userId);
   const client = requireSupabase();
   const currentMonth = monthStr || getTodayDateString().substring(0, 7);
   const { start, end } = monthBounds(currentMonth);
@@ -220,7 +226,8 @@ export async function getExpenseCategoriesBreakdown(monthStr?: string, userId = 
 }
 
 // Get categories
-export async function getCategories(type?: "expense" | "income", userId = 1) {
+export async function getCategories(type: "expense" | "income" | undefined, userId: number) {
+  userId = requireTenantUserId(userId);
   const client = requireSupabase();
   let query = client.from("categories").select("*").eq("user_id", userId);
   if (type) {
@@ -251,11 +258,11 @@ export async function createExpense(data: {
   category?: string;
   accountId: number;
   date?: string;
-  userId?: number;
+  userId: number;
 }): Promise<Transaction> {
   assertPiastres(data.amount);
+  const userId = requireTenantUserId(data.userId);
   const client = requireSupabase();
-  const userId = data.userId || 1;
   const now = new Date().toISOString();
   const date = data.date || getTodayDateString();
   const category = data.category || "أخرى";
@@ -290,11 +297,11 @@ export async function createIncome(data: {
   category?: string; // 'مرتب' | 'صيانة' | 'دخل إضافي' | 'أخرى'
   accountId: number;
   date?: string;
-  userId?: number;
+  userId: number;
 }): Promise<Transaction> {
   assertPiastres(data.amount);
+  const userId = requireTenantUserId(data.userId);
   const client = requireSupabase();
-  const userId = data.userId || 1;
   const now = new Date().toISOString();
   const date = data.date || getTodayDateString();
   const category = data.category || "دخل إضافي";
@@ -330,15 +337,15 @@ export async function createTransfer(data: {
   fromAccountId: number;
   toAccountId: number;
   date?: string;
-  userId?: number;
+  userId: number;
 }): Promise<Transaction> {
   assertPiastres(data.amount);
   if (data.fromAccountId === data.toAccountId) {
     throw new Error("لا يمكن التحويل لنفس الحساب");
   }
 
+  const userId = requireTenantUserId(data.userId);
   const client = requireSupabase();
-  const userId = data.userId || 1;
   const now = new Date().toISOString();
   const date = data.date || getTodayDateString();
   const description = data.description || "تحويل بين الحسابات";
@@ -367,10 +374,11 @@ export async function createTransfer(data: {
 }
 
 // Delete transaction (scoped to userId)
-export async function deleteTransaction(id: number, userId?: number): Promise<boolean> {
+export async function deleteTransaction(id: number, userId: number): Promise<boolean> {
+  userId = requireTenantUserId(userId);
   const client = requireSupabase();
   const query = client.from("transactions").delete().eq("id", id);
-  if (userId) query.eq("user_id", userId);
+  query.eq("user_id", userId);
   const { error } = await query;
   if (error) throw error;
   return true;
@@ -386,13 +394,13 @@ export async function updateTransaction(
     accountId: number;
     toAccountId?: number | null;
     date: string;
-    userId?: number;
+    userId: number;
   }
 ): Promise<Transaction> {
   assertPiastres(data.amount);
   const client = requireSupabase();
   const category = data.category || "أخرى";
-  const userId = data.userId;
+  const userId = requireTenantUserId(data.userId);
 
   const query = client
     .from("transactions")
@@ -405,19 +413,19 @@ export async function updateTransaction(
       date: data.date,
     })
     .eq("id", id);
-  if (userId) query.eq("user_id", userId);
+  query.eq("user_id", userId);
 
   const { error } = await query;
   if (error) throw error;
 
-  const safeUserId = userId || 1;
-  const full = await fetchTransactionById(client, id, safeUserId);
+  const full = await fetchTransactionById(client, id, userId);
   if (!full) throw new Error("العملية غير موجودة");
   return full;
 }
 
 // Get general dashboard statistics
-export async function getDashboardData(userId = 1) {
+export async function getDashboardData(userId: number) {
+  userId = requireTenantUserId(userId);
   const accounts = await getAccounts(userId);
   const todaySummary = await getDailySummary(undefined, userId);
   const recentTransactions = await getRecentTransactions(10, userId);
@@ -432,7 +440,8 @@ export async function getDashboardData(userId = 1) {
 }
 
 // Settings (scoped to the active user)
-export async function getSettings(userId = 1): Promise<Record<string, string>> {
+export async function getSettings(userId: number): Promise<Record<string, string>> {
+  userId = requireTenantUserId(userId);
   const client = requireSupabase();
   const { data, error } = await client.from("settings").select("key, value").eq("user_id", userId);
   if (error) throw error;
@@ -443,7 +452,8 @@ export async function getSettings(userId = 1): Promise<Record<string, string>> {
   return settings;
 }
 
-export async function updateSetting(key: string, value: string, userId = 1): Promise<void> {
+export async function updateSetting(key: string, value: string, userId: number): Promise<void> {
+  userId = requireTenantUserId(userId);
   const client = requireSupabase();
   const { error } = await client
     .from("settings")
@@ -452,10 +462,10 @@ export async function updateSetting(key: string, value: string, userId = 1): Pro
 }
 
 // Account management
-export async function createAccount(data: { name: string; openingBalance: number; userId?: number }): Promise<Account> {
+export async function createAccount(data: { name: string; openingBalance: number; userId: number }): Promise<Account> {
   assertPiastres(data.openingBalance, { allowZero: true, allowNegative: true, field: "الرصيد الافتتاحي" });
+  const userId = requireTenantUserId(data.userId);
   const client = requireSupabase();
-  const userId = data.userId || 1;
   const now = new Date().toISOString();
   const { data: inserted, error } = await client
     .from("accounts")
@@ -471,22 +481,23 @@ export async function createAccount(data: { name: string; openingBalance: number
   };
 }
 
-export async function updateAccount(id: number, data: { name: string; openingBalance: number; userId?: number }): Promise<void> {
+export async function updateAccount(id: number, data: { name: string; openingBalance: number; userId: number }): Promise<void> {
   assertPiastres(data.openingBalance, { allowZero: true, allowNegative: true, field: "الرصيد الافتتاحي" });
   const client = requireSupabase();
   const query = client
     .from("accounts")
     .update({ name: data.name, opening_balance: data.openingBalance })
     .eq("id", id);
-  if (data.userId) query.eq("user_id", data.userId);
+  query.eq("user_id", requireTenantUserId(data.userId));
   const { error } = await query;
   if (error) throw error;
 }
 
-export async function deleteAccount(id: number, userId?: number): Promise<boolean> {
+export async function deleteAccount(id: number, userId: number): Promise<boolean> {
+  userId = requireTenantUserId(userId);
   const client = requireSupabase();
   let query = client.from("transactions").select("id", { count: "exact", head: true }).eq("account_id", id);
-  if (userId) query = query.eq("user_id", userId) as typeof query;
+  query = query.eq("user_id", userId) as typeof query;
   const { count, error: countError } = await query;
   if (countError) throw countError;
 
@@ -495,16 +506,16 @@ export async function deleteAccount(id: number, userId?: number): Promise<boolea
   }
 
   const del = client.from("accounts").delete().eq("id", id);
-  if (userId) del.eq("user_id", userId);
+  del.eq("user_id", userId);
   const { error } = await del;
   if (error) throw error;
   return true;
 }
 
 // Category management
-export async function createCategory(data: { name: string; type: "expense" | "income"; icon?: string; userId?: number }) {
+export async function createCategory(data: { name: string; type: "expense" | "income"; icon?: string; userId: number }) {
+  const userId = requireTenantUserId(data.userId);
   const client = requireSupabase();
-  const userId = data.userId || 1;
   const { data: inserted, error } = await client
     .from("categories")
     .insert({ user_id: userId, name: data.name, type: data.type, icon: data.icon || "Tag" })
@@ -514,17 +525,19 @@ export async function createCategory(data: { name: string; type: "expense" | "in
   return inserted;
 }
 
-export async function deleteCategory(id: number, userId?: number): Promise<boolean> {
+export async function deleteCategory(id: number, userId: number): Promise<boolean> {
+  userId = requireTenantUserId(userId);
   const client = requireSupabase();
   const query = client.from("categories").delete().eq("id", id);
-  if (userId) query.eq("user_id", userId);
+  query.eq("user_id", userId);
   const { error } = await query;
   if (error) throw error;
   return true;
 }
 
 // Full system export (scoped to active user)
-export async function getFullBackup(userId = 1) {
+export async function getFullBackup(userId: number) {
+  userId = requireTenantUserId(userId);
   const client = requireSupabase();
   const accounts = await getAccounts(userId);
   const { data: transactions } = await client
@@ -546,10 +559,11 @@ export async function getFullBackup(userId = 1) {
 }
 
 // Reset all user's transactions
-export async function resetTransactions(userId?: number): Promise<void> {
+export async function resetTransactions(userId: number): Promise<void> {
+  userId = requireTenantUserId(userId);
   const client = requireSupabase();
   const query = client.from("transactions").delete();
-  if (userId) query.eq("user_id", userId);
+  query.eq("user_id", userId);
   await query;
 }
 
@@ -719,7 +733,8 @@ export function parseBankNotification(text: string) {
 // -------------------------------------------------------------
 // FEATURE 2: Gam'eya & Debts / Loans Tracker
 // -------------------------------------------------------------
-export async function getDebts(userId = 1) {
+export async function getDebts(userId: number) {
+  userId = requireTenantUserId(userId);
   const client = requireSupabase();
   const { data, error } = await client
     .from("debts")
@@ -738,11 +753,11 @@ export async function createDebt(data: {
   personName?: string;
   amount: number; // in piastres
   dueDate?: string;
-  userId?: number;
+  userId: number;
 }) {
   assertPiastres(data.amount);
+  const userId = requireTenantUserId(data.userId);
   const client = requireSupabase();
-  const userId = data.userId || 1;
   const now = new Date().toISOString();
   const { data: inserted, error } = await client
     .from("debts")
@@ -763,11 +778,12 @@ export async function createDebt(data: {
   return Number((inserted as { id: number }).id);
 }
 
-export async function updateDebtPayment(id: number, paidAmount: number, status?: "pending" | "paid", userId?: number) {
+export async function updateDebtPayment(id: number, paidAmount: number, status: "pending" | "paid" | undefined, userId: number) {
+  userId = requireTenantUserId(userId);
   assertPiastres(paidAmount, { allowZero: true, field: "المبلغ المسدد" });
   const client = requireSupabase();
   let query = client.from("debts").select("amount").eq("id", id);
-  if (userId) query = query.eq("user_id", userId);
+  query = query.eq("user_id", userId);
   const { data: debt, error: getError } = await query.maybeSingle();
   if (getError) throw getError;
   if (!debt) return;
@@ -776,7 +792,7 @@ export async function updateDebtPayment(id: number, paidAmount: number, status?:
   const finalStatus = status || (paidAmount >= amount ? "paid" : "pending");
 
   const upd = client.from("debts").update({ paid_amount: paidAmount, status: finalStatus }).eq("id", id);
-  if (userId) upd.eq("user_id", userId);
+  upd.eq("user_id", userId);
   const { error } = await upd;
   if (error) throw error;
 }
@@ -790,8 +806,9 @@ export async function updateDebt(
     amount?: number;
     dueDate?: string | null;
   },
-  userId?: number
+  userId: number
 ) {
+  userId = requireTenantUserId(userId);
   if (data.amount !== undefined) assertPiastres(data.amount);
   const client = requireSupabase();
   const updateObj: Record<string, unknown> = {};
@@ -802,23 +819,22 @@ export async function updateDebt(
   if ("dueDate" in data) updateObj.due_date = data.dueDate ?? null;
   if (Object.keys(updateObj).length === 0) return;
   let query = client.from("debts").update(updateObj).eq("id", id);
-  if (userId) query = query.eq("user_id", userId);
+  query = query.eq("user_id", userId);
   const { error } = await query;
   if (error) throw error;
 }
 
-export async function deleteDebt(id: number, userId?: number) {
+export async function deleteDebt(id: number, userId: number) {
+  userId = requireTenantUserId(userId);
   const client = requireSupabase();
   const query = client.from("debts").delete().eq("id", id);
-  if (userId) query.eq("user_id", userId);
+  query.eq("user_id", userId);
   const { error } = await query;
   if (error) throw error;
-  if (userId) {
-    try {
-      await deleteGamEyaMeta(userId, id);
-    } catch {
-      /* meta cleanup is best-effort */
-    }
+  try {
+    await deleteGamEyaMeta(userId, id);
+  } catch {
+    /* meta cleanup is best-effort */
   }
 }
 
@@ -975,9 +991,9 @@ export async function createGamEya(data: {
   dueDate?: string; // receipt date YYYY-MM-DD
   installmentsPaid?: number;
   frequency?: GamEyaFrequency;
-  userId?: number;
+  userId: number;
 }): Promise<number> {
-  const userId = data.userId || 1;
+  const userId = requireTenantUserId(data.userId);
   const months = Math.max(1, Number(data.totalMonths) || 1);
   const installment = assertPiastres(data.monthlyInstallment, { field: "قسط الجمعية" });
   const pot = installment * months;
@@ -1017,14 +1033,17 @@ export async function updateGamEya(
     installmentsPaid?: number;
     frequency?: GamEyaFrequency;
   },
-  userId?: number
+  userId: number
 ): Promise<void> {
   if (data.monthlyInstallment !== undefined) {
     assertPiastres(data.monthlyInstallment, { field: "قسط الجمعية" });
   }
-  const uid = userId || 1;
+  const uid = requireTenantUserId(userId);
   const client = requireSupabase();
-  const { data: existing } = await client.from("debts").select("paid_amount").eq("id", id);
+  const { data: existing } = await client.from("debts").select("id, paid_amount").eq("id", id).eq("user_id", uid);
+  if (!existing || existing.length === 0) {
+    throw new Error("الجمعية غير موجودة");
+  }
   const currentPaid = Number(((existing || [])[0] as { paid_amount?: number })?.paid_amount || 0);
   const current = await getGamEyaMeta(uid, id);
 
@@ -1047,7 +1066,7 @@ export async function updateGamEya(
   }
   if (Object.keys(updateObj).length > 0) {
     let query = client.from("debts").update(updateObj).eq("id", id);
-    if (uid) query = query.eq("user_id", uid);
+    query = query.eq("user_id", uid);
     const { error } = await query;
     if (error) throw error;
   }
@@ -1064,7 +1083,8 @@ export async function updateGamEya(
 // -------------------------------------------------------------
 // FEATURE 3: Savings Goals & Emergency Fund
 // -------------------------------------------------------------
-export async function getSavingsGoals(userId = 1) {
+export async function getSavingsGoals(userId: number) {
+  userId = requireTenantUserId(userId);
   const client = requireSupabase();
   const { data, error } = await client.from("savings_goals").select("*").eq("user_id", userId).order("id", { ascending: true });
   if (error) throw error;
@@ -1077,12 +1097,12 @@ export async function createSavingsGoal(data: {
   currentAmount?: number; // in piastres
   targetDate?: string;
   icon?: string;
-  userId?: number;
+  userId: number;
 }) {
   assertPiastres(data.targetAmount, { field: "مبلغ الهدف" });
   assertPiastres(data.currentAmount ?? 0, { allowZero: true, field: "المبلغ الحالي" });
+  const userId = requireTenantUserId(data.userId);
   const client = requireSupabase();
-  const userId = data.userId || 1;
   const now = new Date().toISOString();
   const { data: inserted, error } = await client
     .from("savings_goals")
@@ -1101,27 +1121,29 @@ export async function createSavingsGoal(data: {
   return Number((inserted as { id: number }).id);
 }
 
-export async function depositToSavingsGoal(id: number, amountPiastres: number, userId?: number) {
+export async function depositToSavingsGoal(id: number, amountPiastres: number, userId: number) {
+  userId = requireTenantUserId(userId);
   assertPiastres(amountPiastres);
   const client = requireSupabase();
   // Supabase can't do numeric increments via update; fetch-then-set to stay safe & correct.
   let query = client.from("savings_goals").select("current_amount").eq("id", id);
-  if (userId) query = query.eq("user_id", userId);
+  query = query.eq("user_id", userId);
   const { data: goal, error: getError } = await query.maybeSingle();
   if (getError) throw getError;
   if (!goal) return;
 
   const current = (goal as { current_amount: number }).current_amount || 0;
   const updQ = client.from("savings_goals").update({ current_amount: current + amountPiastres }).eq("id", id);
-  if (userId) updQ.eq("user_id", userId);
+  updQ.eq("user_id", userId);
   const { error } = await updQ;
   if (error) throw error;
 }
 
-export async function deleteSavingsGoal(id: number, userId?: number) {
+export async function deleteSavingsGoal(id: number, userId: number) {
+  userId = requireTenantUserId(userId);
   const client = requireSupabase();
   const query = client.from("savings_goals").delete().eq("id", id);
-  if (userId) query.eq("user_id", userId);
+  query.eq("user_id", userId);
   const { error } = await query;
   if (error) throw error;
 }
@@ -1129,7 +1151,8 @@ export async function deleteSavingsGoal(id: number, userId?: number) {
 // -------------------------------------------------------------
 // FEATURE 4: Smart Category Budgets & Warnings
 // -------------------------------------------------------------
-export async function getCategoryBudgets(monthStr?: string, userId = 1) {
+export async function getCategoryBudgets(monthStr: string | undefined, userId: number) {
+  userId = requireTenantUserId(userId);
   const client = requireSupabase();
   const currentMonth = monthStr || getTodayDateString().substring(0, 7);
   const { start, end } = monthBounds(currentMonth);
@@ -1169,7 +1192,8 @@ export async function getCategoryBudgets(monthStr?: string, userId = 1) {
   });
 }
 
-export async function setCategoryBudget(category: string, monthlyLimitPiastres: number, userId = 1) {
+export async function setCategoryBudget(category: string, monthlyLimitPiastres: number, userId: number) {
+  userId = requireTenantUserId(userId);
   assertPiastres(monthlyLimitPiastres, { field: "حد الميزانية" });
   const client = requireSupabase();
   const now = new Date().toISOString();
@@ -1185,7 +1209,8 @@ export async function setCategoryBudget(category: string, monthlyLimitPiastres: 
 // -------------------------------------------------------------
 // FEATURE 5: WhatsApp Summary Generator
 // -------------------------------------------------------------
-export async function generateWhatsAppSummaryText(dateStr = getTodayDateString(), userId = 1): Promise<string> {
+export async function generateWhatsAppSummaryText(dateStr = getTodayDateString(), userId: number): Promise<string> {
+  userId = requireTenantUserId(userId);
   const summary = await getDailySummary(dateStr, userId);
   const accounts = await getAccounts(userId);
   const totalBalance = accounts.reduce((acc, a) => acc + a.balance, 0);

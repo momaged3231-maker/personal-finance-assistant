@@ -143,13 +143,21 @@ export default function AdminDashboardPage() {
     setTimeout(() => setMessage(null), 3500);
   }
 
+  // Phase 3: every sensitive admin action requires an audit reason.
+  function promptReason(defaultText = "إجراء إداري من لوحة التحكم"): string | null {
+    const r = window.prompt("سبب الإجراء (يُسجل في سجل التدقيق):", defaultText);
+    return r && r.trim().length >= 3 ? r.trim() : null;
+  }
+
   // Handle Impersonation
   async function handleImpersonate(user: UserRecord) {
+    const reason = promptReason("دعم فني لحساب العميل");
+    if (!reason) return;
     try {
       const res = await fetch("/api/auth", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "impersonate", targetUserId: user.id }),
+        body: JSON.stringify({ action: "impersonate", targetUserId: user.id, reason, ttlMinutes: 15 }),
       });
       if (res.ok) {
         setImpersonatedUser(user);
@@ -182,11 +190,13 @@ export default function AdminDashboardPage() {
 
   // Quick Plan Activation (One-Click)
   async function handleQuickGrant(userId: number, plan: string, days: number, label: string) {
+    const reason = promptReason(`تفعيل خطة ${label}`);
+    if (!reason) return;
     try {
       const res = await fetch("/api/admin", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "quick_grant_plan", userId, plan, days }),
+        body: JSON.stringify({ action: "quick_grant_plan", userId, plan, days, reason }),
       });
       if (res.ok) {
         notify(`تم تفعيل ${label} للمستخدم بنجاح فوراً!`);
@@ -203,6 +213,8 @@ export default function AdminDashboardPage() {
   async function handleSaveSubscription(e: React.FormEvent) {
     e.preventDefault();
     if (!editingUser) return;
+    const reason = promptReason("تحديث اشتراك من لوحة التحكم");
+    if (!reason) return;
 
     try {
       const res = await fetch("/api/admin", {
@@ -214,6 +226,7 @@ export default function AdminDashboardPage() {
           plan: editPlan,
           status: editStatus,
           expiresAt: editExpiresAt || null,
+          reason,
         }),
       });
 
@@ -233,6 +246,12 @@ export default function AdminDashboardPage() {
   async function handleResetPassword(e: React.FormEvent) {
     e.preventDefault();
     if (!passwordUser || !newPassword.trim()) return;
+    if (newPassword.trim().length < 8) {
+      notify("كلمة المرور الجديدة يجب أن تكون 8 أحرف على الأقل", "error");
+      return;
+    }
+    const reason = promptReason("إعادة تعيين كلمة مرور بطلب العميل");
+    if (!reason) return;
 
     try {
       const res = await fetch("/api/admin", {
@@ -242,6 +261,7 @@ export default function AdminDashboardPage() {
           action: "reset_password",
           userId: passwordUser.id,
           newPassword: newPassword.trim(),
+          reason,
         }),
       });
       if (res.ok) {
@@ -264,6 +284,8 @@ export default function AdminDashboardPage() {
       ? `هل تريد ترقية "${user.name}" ليكون Super Admin؟`
       : `هل تريد إلغاء صلاحية الإدارة العليا عن "${user.name}"؟`;
     if (!confirm(confirmMsg)) return;
+    const reason = promptReason(nextAdminState ? "ترقية لأدمن" : "إلغاء صلاحية أدمن");
+    if (!reason) return;
 
     try {
       const res = await fetch("/api/admin", {
@@ -273,6 +295,7 @@ export default function AdminDashboardPage() {
           action: "toggle_admin",
           userId: user.id,
           isAdmin: nextAdminState,
+          reason,
         }),
       });
       if (res.ok) {
@@ -316,6 +339,8 @@ export default function AdminDashboardPage() {
 
   // Save System Settings
   async function handleSaveSystemSetting(key: string, value: string, desc: string) {
+    const reason = promptReason(`تحديث إعداد: ${desc}`);
+    if (!reason) return;
     setSavingSettings(true);
     try {
       const res = await fetch("/api/admin", {
@@ -326,6 +351,7 @@ export default function AdminDashboardPage() {
           key,
           value,
           description: desc,
+          reason,
         }),
       });
       if (res.ok) {
@@ -343,11 +369,13 @@ export default function AdminDashboardPage() {
 
   // Handle Unblock Device
   async function handleUnblockDevice(deviceId: string) {
+    const reason = promptReason("إلغاء حظر جهاز");
+    if (!reason) return;
     try {
       const res = await fetch("/api/admin", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "unblock_device", deviceId }),
+        body: JSON.stringify({ action: "unblock_device", deviceId, reason }),
       });
       if (res.ok) {
         notify("تم فك حظر الجهاز بنجاح");

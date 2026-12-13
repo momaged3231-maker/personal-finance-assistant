@@ -10,6 +10,8 @@
  * Installed once by components/PwaBoot.tsx via installOfflineLayer().
  */
 
+import { getOrCreateDeviceId } from "./device";
+
 export type OfflineStatusEvent = CustomEvent<{
   offline: boolean;
   queued: number;
@@ -72,6 +74,58 @@ function broadcast(status: { offline: boolean; queued: number }) {
   window.dispatchEvent(evt);
 }
 
+const OFFLINE_USER_KEY = "sahby:offline:user";
+
+/** Active tenant id for offline namespacing (set from auth responses). */
+export function getOfflineUserId(): string | null {
+  try {
+    return typeof window !== "undefined" ? window.localStorage.getItem(OFFLINE_USER_KEY) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setOfflineUserId(id: string | number | null): void {
+  try {
+    if (typeof window === "undefined") return;
+    if (id === null || id === "") window.localStorage.removeItem(OFFLINE_USER_KEY);
+    else window.localStorage.setItem(OFFLINE_USER_KEY, String(id));
+  } catch {
+    // Storage unavailable (private mode etc.) — offline layer degrades to anon namespace.
+  }
+}
+
+export interface OfflineQueueEntry {
+  id: number;
+  method: string;
+  url: string;
+  body?: string;
+  ts: number;
+  /** Tenant that queued this mutation. Null/absent = legacy entry — never auto-flushed. */
+  ownerUserId?: string | null;
+}
+
+/**
+ * Tenant namespaced cache key. The URL alone is NOT a safe key on shared
+ * browsers: user B must never read user A's cached finance responses.
+ */
+export function offlineCacheKeyForUser(userId: string | null, fullUrl: string): string {
+  return `${userId ?? "anon"}:${offlineCacheKey(fullUrl)}`;
+}
+
+/**
+ * Which queued entries may replay under the CURRENT session: only entries
+ * owned by the currently signed-in user. Other tenants' entries (and legacy
+ * ownerless entries) are preserved untouched — never sent, never deleted.
+ */
+export function selectFlushableQueue<T extends { ownerUserId?: string | null }>(
+  entries: T[],
+  currentUserId: string | null
+): T[] {
+  if (!currentUserId) return [];
+  return entries.filter((e) => e.ownerUserId != null && e.ownerUserId === currentUserId);
+}
+
 export function getQueuedCount(): Promise<number> {
   return Promise.resolve(
     typeof indexedDB === "undefined"
@@ -100,22 +154,28 @@ async function cachePut(url: string, body: string, status: number) {
 
 async function enqueue(method: string, url: string, body?: string) {
   await withStore("syncQueue", "readwrite", (s) =>
-    s.add({ method, url, body, ts: Date.now() })
+    s.add({ method, url, body, ts: Date.now(), ownerUserId: getOfflineUserId() })
   );
   const n = await getQueuedCount();
   broadcast({ offline: true, queued: n });
 }
 
-/** Replays queued mutations in order. Stops on first failure (kept for retry). */
+/**
+ * Replays queued mutations owned by the CURRENTLY signed-in user, in order.
+ * Entries belonging to another tenant (or legacy ownerless entries) are
+ * preserved untouched — never sent under the wrong session, never deleted.
+ * Stops on first failure (kept for retry).
+ */
 export async function flushSyncQueue(): Promise<void> {
-  const all = await withStore<Array<{ id: number; method: string; url: string; body?: string }>>(
+  const all = await withStore<OfflineQueueEntry[]>(
     "syncQueue",
     "readonly",
     (s) => s.getAll() as IDBRequest<any>
   ).catch(() => []);
   if (!all.length) return;
 
-  for (const item of all) {
+  const flushable = selectFlushableQueue(all, getOfflineUserId());
+  for (const item of flushable) {
     try {
       const res = await fetch(item.url, {
         method: item.method,
@@ -164,19 +224,61 @@ export function installOfflineLayer(): void {
     const method = (init?.method || (typeof input !== "string" && input instanceof Request && input.method) || "GET").toUpperCase();
     const full = url.startsWith("/") ? window.location.origin + url : url;
     const path = new URL(full, window.location.origin).pathname;
-    const cacheKey = offlineCacheKey(full);
+    // THREE distinct values — never conflating them broke queue replay once:
+    //   requestUrl   = real API path+query (what flushSyncQueue must fetch)
+    //   cacheKey     = IndexedDB mirror key, namespaced by tenant (NEVER a URL)
+    //   ownerUserId  = tenant stamped on queued entries at enqueue time
+    const requestUrl = offlineCacheKey(full);
+    const cacheKey = offlineCacheKeyForUser(getOfflineUserId(), full);
+
+    // Track the active tenant from auth responses so cache/queue stay
+    // namespaced per user (shared-browser safety). Logout clears the marker
+    // (data itself is preserved per-owner, never replayed cross-tenant).
+    const tapAuthResponse = async (res: Response): Promise<void> => {
+      if (path !== "/api/auth") return;
+      try {
+        const json = (await res.clone().json().catch(() => null)) as
+          | { user?: { id?: number | string }; authenticated?: boolean; success?: boolean }
+          | null;
+        if (!json) return;
+        if (method === "GET") {
+          if (json.user?.id != null) setOfflineUserId(String(json.user.id));
+          else if (json.authenticated === false) setOfflineUserId(null);
+          return;
+        }
+        let action = "";
+        try {
+          action = String(JSON.parse(String(init?.body ?? "{}")).action ?? "");
+        } catch {}
+        if (action === "logout") setOfflineUserId(null);
+        else if (json.success && json.user?.id != null) setOfflineUserId(String(json.user.id));
+      } catch {}
+    };
 
     if (!matchesDataApi(path) || url.includes("/login") || url.includes("/logout")) {
       return nativeFetch(input, init);
     }
 
+    // Present this browser's device id so the server can enforce device
+    // blocks and session-device binding on every data-API request (F8).
+    try {
+      const did = getOrCreateDeviceId();
+      if (did) {
+        const h = new Headers(init?.headers);
+        h.set("x-device-id", did);
+        init = { ...(init || {}), headers: h };
+      }
+    } catch {}
+
     // Mutations: attempt the network; queue when offline.
     if (method !== "GET") {
       try {
         if (!navigator.onLine) throw new Error("offline");
-        return await nativeFetch(input, init);
+        const res = await nativeFetch(input, init);
+        await tapAuthResponse(res);
+        return res;
       } catch {
-        await enqueue(method, cacheKey, init?.body ? String(init.body) : undefined);
+        await enqueue(method, requestUrl, init?.body ? String(init.body) : undefined);
         return Response.json({ queued: true, offline: true }, { status: 201 });
       }
     }
@@ -185,6 +287,7 @@ export function installOfflineLayer(): void {
     try {
       if (!navigator.onLine) throw new Error("offline");
       const res = await nativeFetch(input, init);
+      await tapAuthResponse(res);
       const body = await res.clone().text();
       if (res.ok && !SKIP_CACHE_QUERY.test(url)) {
         cachePut(cacheKey, body, res.status).catch(() => undefined);

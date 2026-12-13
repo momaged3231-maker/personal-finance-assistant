@@ -313,7 +313,7 @@ CREATE INDEX IF NOT EXISTS idx_marketing_leads_source ON public.marketing_leads(
 -- Computes live balances from opening balances + transactions,
 -- so the app no longer needs N+1 queries for the dashboard.
 -- =========================================================
-CREATE OR REPLACE VIEW public.account_balances AS
+CREATE OR REPLACE VIEW public.account_balances WITH (security_invoker = true) AS
 SELECT
   a.id AS account_id,
   a.user_id,
@@ -416,3 +416,265 @@ CREATE TABLE IF NOT EXISTS public.ai_memory_summaries (
 );
 ALTER TABLE public.ai_memory_summaries ENABLE ROW LEVEL SECURITY;
 CREATE INDEX IF NOT EXISTS idx_ai_memory_summaries_user ON public.ai_memory_summaries(user_id);
+
+-- =========================================================
+-- Platform roles & audit (Tenant Isolation Phase 3)
+-- platform_role is ORTHOGONAL to tenant subscription plan: a paying customer
+-- holds no platform role; a platform role grants nothing inside tenant data
+-- except via governed impersonation. Legacy is_admin=true resolves to
+-- super_admin in app code until rows are migrated (RPCs keep the two in sync
+-- for role changes).
+-- =========================================================
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS platform_role TEXT
+  CHECK (platform_role IN ('super_admin', 'support_admin', 'billing_admin', 'readonly_admin'));
+
+CREATE TABLE IF NOT EXISTS public.audit_log (
+  id BIGSERIAL PRIMARY KEY,
+  actor_user_id BIGINT REFERENCES public.users(id) ON DELETE SET NULL,
+  actor_role TEXT,
+  action TEXT NOT NULL,
+  target_table TEXT,
+  target_id BIGINT,
+  target_user_id BIGINT REFERENCES public.users(id) ON DELETE SET NULL,
+  reason TEXT,
+  before_data JSONB,
+  after_data JSONB,
+  ip_address TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
+);
+CREATE INDEX IF NOT EXISTS idx_audit_log_actor_created ON public.audit_log(actor_user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_log_target_created ON public.audit_log(target_user_id, created_at DESC);
+ALTER TABLE public.audit_log ENABLE ROW LEVEL SECURITY;
+
+-- Resolve the actor's effective platform role, or NULL when the account is
+-- missing, blocked/suspended/expired, or its paid plan is past expiry.
+CREATE OR REPLACE FUNCTION public.platform_resolve_role(p_actor_id bigint)
+RETURNS text LANGUAGE plpgsql STABLE AS $$
+DECLARE v_actor public.users%ROWTYPE;
+BEGIN
+  SELECT * INTO v_actor FROM public.users WHERE id = p_actor_id;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  IF v_actor.is_blocked = 1 OR v_actor.status IN ('suspended', 'expired') THEN RETURN NULL; END IF;
+  IF v_actor.plan IN ('monthly', 'semi-annual', 'annual') AND v_actor.expires_at IS NOT NULL AND v_actor.expires_at <= now() THEN RETURN NULL; END IF;
+  RETURN coalesce(v_actor.platform_role, CASE WHEN v_actor.is_admin THEN 'super_admin' END);
+END $$;
+
+-- Atomic admin mutation: subscription change + audit row in ONE transaction.
+CREATE OR REPLACE FUNCTION public.admin_update_subscription(
+  p_actor_id bigint, p_target_user_id bigint, p_plan text, p_status text,
+  p_expires_at timestamptz, p_reason text, p_ip text
+) RETURNS jsonb LANGUAGE plpgsql AS $$
+DECLARE v_role text; v_before jsonb; v_after jsonb;
+BEGIN
+  v_role := public.platform_resolve_role(p_actor_id);
+  IF v_role IS NULL OR v_role NOT IN ('super_admin', 'billing_admin') THEN
+    RAISE EXCEPTION 'PLATFORM_ACCESS_DENIED: subscription update requires super_admin/billing_admin';
+  END IF;
+  IF coalesce(trim(p_reason), '') = '' THEN RAISE EXCEPTION 'PLATFORM_ACCESS_DENIED: reason required'; END IF;
+  IF p_plan NOT IN ('free', 'monthly', 'semi-annual', 'annual', 'lifetime') THEN
+    RAISE EXCEPTION 'INVALID_SUBSCRIPTION_INPUT: invalid plan %', p_plan;
+  END IF;
+  IF p_status NOT IN ('active', 'pending', 'expired', 'suspended') THEN
+    RAISE EXCEPTION 'INVALID_SUBSCRIPTION_INPUT: invalid status %', p_status;
+  END IF;
+  IF p_plan IN ('monthly', 'semi-annual', 'annual') AND p_status = 'active'
+     AND (p_expires_at IS NULL OR p_expires_at <= now()) THEN
+    RAISE EXCEPTION 'INVALID_SUBSCRIPTION_INPUT: active paid plan requires a future expiry';
+  END IF;
+  SELECT jsonb_build_object('plan', plan, 'status', status, 'expires_at', expires_at)
+    INTO v_before FROM public.users WHERE id = p_target_user_id;
+  IF v_before IS NULL THEN RAISE EXCEPTION 'PLATFORM_ACCESS_DENIED: target user not found'; END IF;
+  UPDATE public.users SET plan = p_plan, status = p_status, expires_at = p_expires_at WHERE id = p_target_user_id;
+  v_after := jsonb_build_object('plan', p_plan, 'status', p_status, 'expires_at', p_expires_at);
+  INSERT INTO public.audit_log (actor_user_id, actor_role, action, target_table, target_id, target_user_id, reason, before_data, after_data, ip_address)
+  VALUES (p_actor_id, v_role, 'subscription_update', 'users', p_target_user_id, p_target_user_id, p_reason, v_before, v_after, p_ip);
+  RETURN v_after;
+END $$;
+
+-- Atomic: block/unblock (+ session bump on block, device-block sync) + audit.
+CREATE OR REPLACE FUNCTION public.admin_set_blocked(
+  p_actor_id bigint, p_target_user_id bigint, p_blocked boolean, p_reason text, p_ip text
+) RETURNS jsonb LANGUAGE plpgsql AS $$
+DECLARE v_role text; v_before jsonb; v_after jsonb; v_device text;
+BEGIN
+  v_role := public.platform_resolve_role(p_actor_id);
+  IF v_role IS NULL OR v_role NOT IN ('super_admin', 'support_admin') THEN
+    RAISE EXCEPTION 'PLATFORM_ACCESS_DENIED: block requires super_admin/support_admin';
+  END IF;
+  IF coalesce(trim(p_reason), '') = '' THEN RAISE EXCEPTION 'PLATFORM_ACCESS_DENIED: reason required'; END IF;
+  SELECT jsonb_build_object('is_blocked', is_blocked, 'status', status) INTO v_before FROM public.users WHERE id = p_target_user_id;
+  IF v_before IS NULL THEN RAISE EXCEPTION 'PLATFORM_ACCESS_DENIED: target user not found'; END IF;
+  SELECT device_id INTO v_device FROM public.users WHERE id = p_target_user_id;
+  UPDATE public.users
+  SET is_blocked = CASE WHEN p_blocked THEN 1 ELSE 0 END,
+      session_version = CASE WHEN p_blocked THEN session_version + 1 ELSE session_version END
+  WHERE id = p_target_user_id;
+  IF v_device IS NOT NULL THEN
+    IF p_blocked THEN
+      INSERT INTO public.blocked_devices (device_id, ip_address, reason)
+      VALUES (v_device, p_ip, p_reason)
+      ON CONFLICT (device_id) DO UPDATE SET reason = EXCLUDED.reason, ip_address = EXCLUDED.ip_address, blocked_at = now();
+    ELSE
+      DELETE FROM public.blocked_devices WHERE device_id = v_device;
+    END IF;
+  END IF;
+  v_after := jsonb_build_object('is_blocked', CASE WHEN p_blocked THEN 1 ELSE 0 END);
+  INSERT INTO public.audit_log (actor_user_id, actor_role, action, target_table, target_id, target_user_id, reason, before_data, after_data, ip_address)
+  VALUES (p_actor_id, v_role, 'block_user', 'users', p_target_user_id, p_target_user_id, p_reason, v_before, v_after, p_ip);
+  RETURN v_after;
+END $$;
+
+-- Atomic: password reset (hash precomputed by app) + session bump + audit.
+-- Password material is NEVER written to the audit log.
+CREATE OR REPLACE FUNCTION public.admin_reset_password(
+  p_actor_id bigint, p_target_user_id bigint, p_new_password_hash text, p_reason text, p_ip text
+) RETURNS jsonb LANGUAGE plpgsql AS $$
+DECLARE v_role text; v_before jsonb; v_after jsonb;
+BEGIN
+  v_role := public.platform_resolve_role(p_actor_id);
+  IF v_role IS NULL OR v_role <> 'super_admin' THEN
+    RAISE EXCEPTION 'PLATFORM_ACCESS_DENIED: password reset requires super_admin';
+  END IF;
+  IF coalesce(trim(p_reason), '') = '' THEN RAISE EXCEPTION 'PLATFORM_ACCESS_DENIED: reason required'; END IF;
+  SELECT jsonb_build_object('password', '[redacted]', 'session_version', session_version) INTO v_before FROM public.users WHERE id = p_target_user_id;
+  IF v_before IS NULL THEN RAISE EXCEPTION 'PLATFORM_ACCESS_DENIED: target user not found'; END IF;
+  UPDATE public.users SET password = p_new_password_hash, session_version = session_version + 1 WHERE id = p_target_user_id;
+  v_after := jsonb_build_object('password', '[redacted]', 'session_version', (v_before ->> 'session_version')::bigint + 1);
+  INSERT INTO public.audit_log (actor_user_id, actor_role, action, target_table, target_id, target_user_id, reason, before_data, after_data, ip_address)
+  VALUES (p_actor_id, v_role, 'reset_password', 'users', p_target_user_id, p_target_user_id, p_reason, v_before, v_after, p_ip);
+  RETURN v_after;
+END $$;
+
+-- Atomic: platform role change (+ legacy is_admin sync) + audit.
+-- Guards: cannot change own role; cannot demote/remove the last super admin.
+CREATE OR REPLACE FUNCTION public.admin_set_platform_role(
+  p_actor_id bigint, p_target_user_id bigint, p_role text, p_reason text, p_ip text
+) RETURNS jsonb LANGUAGE plpgsql AS $$
+DECLARE v_role text; v_before jsonb; v_after jsonb; v_target_role text; v_super_count int;
+BEGIN
+  -- Serialize ALL platform-role changes in this transaction (Phase 3.1/F10):
+  -- the last-super-admin count check below must be re-read AFTER acquiring
+  -- the lock, otherwise two concurrent demotions can both observe count=2
+  -- and jointly leave zero super admins. Resolving the actor AFTER the lock
+  -- also re-validates the actor against any just-committed role change.
+  PERFORM pg_advisory_xact_lock(724001);
+  v_role := public.platform_resolve_role(p_actor_id);
+  IF v_role IS NULL OR v_role <> 'super_admin' THEN
+    RAISE EXCEPTION 'PLATFORM_ACCESS_DENIED: role management requires super_admin';
+  END IF;
+  IF coalesce(trim(p_reason), '') = '' THEN RAISE EXCEPTION 'PLATFORM_ACCESS_DENIED: reason required'; END IF;
+  IF p_actor_id = p_target_user_id THEN RAISE EXCEPTION 'PLATFORM_ACCESS_DENIED: cannot change own platform role'; END IF;
+  IF p_role IS NOT NULL AND p_role NOT IN ('super_admin', 'support_admin', 'billing_admin', 'readonly_admin') THEN
+    RAISE EXCEPTION 'PLATFORM_ACCESS_DENIED: invalid platform role';
+  END IF;
+  SELECT coalesce(platform_role, CASE WHEN is_admin THEN 'super_admin' END) INTO v_target_role FROM public.users WHERE id = p_target_user_id;
+  IF NOT FOUND THEN RAISE EXCEPTION 'PLATFORM_ACCESS_DENIED: target user not found'; END IF;
+  v_before := jsonb_build_object('platform_role', v_target_role);
+  IF v_target_role = 'super_admin' AND coalesce(p_role, '') <> 'super_admin' THEN
+    SELECT count(*) INTO v_super_count FROM public.users
+    WHERE coalesce(platform_role, CASE WHEN is_admin THEN 'super_admin' END) = 'super_admin';
+    IF v_super_count <= 1 THEN RAISE EXCEPTION 'PLATFORM_ACCESS_DENIED: cannot remove the last super_admin'; END IF;
+  END IF;
+  UPDATE public.users SET platform_role = p_role, is_admin = (p_role IS NOT NULL) WHERE id = p_target_user_id;
+  v_after := jsonb_build_object('platform_role', p_role);
+  INSERT INTO public.audit_log (actor_user_id, actor_role, action, target_table, target_id, target_user_id, reason, before_data, after_data, ip_address)
+  VALUES (p_actor_id, v_role, 'set_platform_role', 'users', p_target_user_id, p_target_user_id, p_reason, v_before, v_after, p_ip);
+  RETURN v_after;
+END $$;
+
+-- Atomic: platform system-setting change + audit (secret-like values redacted in audit).
+CREATE OR REPLACE FUNCTION public.admin_update_system_setting(
+  p_actor_id bigint, p_key text, p_value text, p_description text, p_reason text, p_ip text
+) RETURNS jsonb LANGUAGE plpgsql AS $$
+DECLARE v_role text; v_before text; v_after jsonb; v_secret boolean;
+BEGIN
+  v_role := public.platform_resolve_role(p_actor_id);
+  IF v_role IS NULL OR v_role <> 'super_admin' THEN
+    RAISE EXCEPTION 'PLATFORM_ACCESS_DENIED: system settings require super_admin';
+  END IF;
+  IF coalesce(trim(p_reason), '') = '' THEN RAISE EXCEPTION 'PLATFORM_ACCESS_DENIED: reason required'; END IF;
+  SELECT value INTO v_before FROM public.system_settings WHERE key = p_key;
+  INSERT INTO public.system_settings (key, value, description, updated_at)
+  VALUES (p_key, p_value, p_description, now())
+  ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, description = EXCLUDED.description, updated_at = now();
+  v_secret := p_key ~* '(key|secret|token|password)';
+  v_after := jsonb_build_object('key', p_key, 'value', CASE WHEN v_secret THEN '[redacted]' ELSE p_value END);
+  INSERT INTO public.audit_log (actor_user_id, actor_role, action, target_table, target_id, reason, before_data, after_data, ip_address)
+  VALUES (p_actor_id, v_role, 'update_system_setting', 'system_settings', NULL, p_reason,
+    jsonb_build_object('key', p_key, 'value', CASE WHEN v_secret THEN '[redacted]' ELSE v_before END), v_after, p_ip);
+  RETURN v_after;
+END $$;
+
+REVOKE ALL ON FUNCTION public.platform_resolve_role(bigint) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.platform_resolve_role(bigint) TO service_role;
+REVOKE ALL ON FUNCTION public.admin_update_subscription(bigint, bigint, text, text, timestamptz, text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.admin_update_subscription(bigint, bigint, text, text, timestamptz, text, text) TO service_role;
+REVOKE ALL ON FUNCTION public.admin_set_blocked(bigint, bigint, boolean, text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.admin_set_blocked(bigint, bigint, boolean, text, text) TO service_role;
+REVOKE ALL ON FUNCTION public.admin_reset_password(bigint, bigint, text, text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.admin_reset_password(bigint, bigint, text, text, text) TO service_role;
+REVOKE ALL ON FUNCTION public.admin_set_platform_role(bigint, bigint, text, text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.admin_set_platform_role(bigint, bigint, text, text, text) TO service_role;
+REVOKE ALL ON FUNCTION public.admin_update_system_setting(bigint, text, text, text, text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.admin_update_system_setting(bigint, text, text, text, text, text) TO service_role;
+
+-- Atomic device block/unblock + audit (Phase 3.1 / F8): previously two
+-- separate calls (mutate, then audit) could leave a block without a record.
+CREATE OR REPLACE FUNCTION public.admin_block_device(
+  p_actor_id bigint, p_device_id text, p_ip text, p_reason text
+) RETURNS jsonb LANGUAGE plpgsql AS $$
+DECLARE v_role text;
+BEGIN
+  v_role := public.platform_resolve_role(p_actor_id);
+  IF v_role IS NULL OR v_role NOT IN ('super_admin', 'support_admin') THEN
+    RAISE EXCEPTION 'PLATFORM_ACCESS_DENIED: device block requires super_admin/support_admin';
+  END IF;
+  IF coalesce(trim(p_reason), '') = '' THEN RAISE EXCEPTION 'PLATFORM_ACCESS_DENIED: reason required'; END IF;
+  IF coalesce(trim(p_device_id), '') = '' THEN RAISE EXCEPTION 'PLATFORM_ACCESS_DENIED: device_id required'; END IF;
+  INSERT INTO public.blocked_devices (device_id, ip_address, reason)
+  VALUES (p_device_id, p_ip, p_reason)
+  ON CONFLICT (device_id) DO UPDATE SET reason = EXCLUDED.reason, ip_address = EXCLUDED.ip_address, blocked_at = now();
+  INSERT INTO public.audit_log (actor_user_id, actor_role, action, target_table, reason, after_data, ip_address)
+  VALUES (p_actor_id, v_role, 'block_device', 'blocked_devices', p_reason,
+    jsonb_build_object('device_id', p_device_id, 'ip_address', p_ip), p_ip);
+  RETURN jsonb_build_object('device_id', p_device_id, 'blocked', true);
+END $$;
+
+CREATE OR REPLACE FUNCTION public.admin_unblock_device(
+  p_actor_id bigint, p_device_id text, p_reason text, p_ip text
+) RETURNS jsonb LANGUAGE plpgsql AS $$
+DECLARE v_role text;
+BEGIN
+  v_role := public.platform_resolve_role(p_actor_id);
+  IF v_role IS NULL OR v_role NOT IN ('super_admin', 'support_admin') THEN
+    RAISE EXCEPTION 'PLATFORM_ACCESS_DENIED: device unblock requires super_admin/support_admin';
+  END IF;
+  IF coalesce(trim(p_reason), '') = '' THEN RAISE EXCEPTION 'PLATFORM_ACCESS_DENIED: reason required'; END IF;
+  DELETE FROM public.blocked_devices WHERE device_id = p_device_id;
+  INSERT INTO public.audit_log (actor_user_id, actor_role, action, target_table, reason, after_data, ip_address)
+  VALUES (p_actor_id, v_role, 'unblock_device', 'blocked_devices', p_reason,
+    jsonb_build_object('device_id', p_device_id), p_ip);
+  RETURN jsonb_build_object('device_id', p_device_id, 'blocked', false);
+END $$;
+
+REVOKE ALL ON FUNCTION public.admin_block_device(bigint, text, text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.admin_block_device(bigint, text, text, text) TO service_role;
+REVOKE ALL ON FUNCTION public.admin_unblock_device(bigint, text, text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.admin_unblock_device(bigint, text, text, text) TO service_role;
+
+-- =========================================================
+-- Final grant lockdown (Tenant Isolation Phase 2 / F1)
+-- Production drift showed anon/authenticated grants re-appearing (objects
+-- created after the mid-file REVOKEs + Supabase default privileges), and the
+-- account_balances view ran as its postgres owner without security_invoker,
+-- exposing all tenants' balances to the publishable key via the Data API.
+-- Re-assert revokes at END of file (covers every object above) and stop
+-- default privileges from re-granting on future objects. The app accesses
+-- data exclusively via service_role (bypasses RLS/grants), so this does not
+-- affect application traffic.
+-- =========================================================
+ALTER VIEW public.account_balances SET (security_invoker = true);
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM anon, authenticated;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM anon, authenticated;

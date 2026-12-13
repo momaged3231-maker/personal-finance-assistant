@@ -13,6 +13,7 @@ import {
   KeyRound,
 } from "lucide-react";
 import GoogleAuthButton from "@/components/GoogleAuthButton";
+import { getOrCreateDeviceId } from "@/lib/device";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -40,6 +41,7 @@ export default function LoginPage() {
           action: "login",
           email,
           password,
+          deviceId: getOrCreateDeviceId() ?? undefined,
         }),
       });
 

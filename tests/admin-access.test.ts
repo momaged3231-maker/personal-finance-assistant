@@ -67,6 +67,7 @@ test("regression: every admin gate goes through evaluateAdminAccess", () => {
   const authRoute = readFileSync(join(root, "app/api/auth/route.ts"), "utf8");
   const impersonateIdx = authRoute.indexOf('action === "impersonate"');
   assert.ok(impersonateIdx >= 0);
-  const impersonateBlock = authRoute.slice(impersonateIdx, impersonateIdx + 1200);
-  assert.equal(impersonateBlock.includes("evaluateAdminAccess"), true, "impersonate must enforce the unified rule");
+  const impersonateBlock = authRoute.slice(impersonateIdx, impersonateIdx + 3400);
+  assert.equal(impersonateBlock.includes("evaluatePlatformAccess"), true, "impersonate must enforce the platform-role rule (super/support)");
+  assert.equal(impersonateBlock.includes("impersonation_start"), true, "impersonation start must be audited");
 });

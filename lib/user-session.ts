@@ -9,6 +9,19 @@ import { UserRecord } from "./types";
  * in `next/headers`. Anything here depends only on Supabase + types.
  */
 
+/**
+ * Fail-closed tenant guard: every tenant-owned data function must receive an
+ * explicit, valid userId from the session. Anything else is a programming
+ * error and throws BEFORE any query runs — never fall back to user 1 or to
+ * unscoped queries.
+ */
+export function requireTenantUserId(userId: number | undefined | null, context = "tenant-owned operation"): number {
+  if (typeof userId !== "number" || !Number.isSafeInteger(userId) || userId <= 0) {
+    throw new RangeError(`${context} requires a valid userId (tenant scope); refusing to run unscoped`);
+  }
+  return userId;
+}
+
 export function getSessionVersion(
   user: Pick<UserRecord, "session_version"> | null | undefined
 ): number {
