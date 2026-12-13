@@ -67,6 +67,28 @@ export function chunkForSpeech(text: string, maxLen = 180): string[] {
   return chunks.length ? chunks : [text];
 }
 
+/**
+ * Arabic, user-visible messages for getUserMedia (mic permission) failures.
+ * A previously-denied site permission makes SpeechRecognition fail with
+ * "not-allowed" and NEVER re-prompts — the explicit getUserMedia preflight
+ * in the click handler surfaces the real reason and its remedy.
+ */
+export function microphoneErrorMessage(name: string): string {
+  switch (name) {
+    case "NotAllowedError":
+    case "PermissionDeniedError":
+      return "تم رفض إذن الميكروفون لهذا الموقع — اضغط أيقونة القفل 🔒 بجانب العنوان في شريط المتصفح، ثم فعّل «الميكروفون» (سماح) لهذا الموقع وحدّث الصفحة";
+    case "NotFoundError":
+    case "OverconstrainedError":
+      return "لا يوجد ميكروفون متاح على هذا الجهاز — وصّل ميكروفوناً أو سماعة بمايك ثم حاول مرة أخرى";
+    case "NotReadableError":
+    case "AbortError":
+      return "الميكروفون مشغول الآن في تطبيق آخر — اقفل التطبيق الآخر ثم حاول مرة أخرى";
+    default:
+      return "تعذر الوصول للميكروفون — تأكد من إذن المتصفح والجهاز ثم حاول مرة أخرى";
+  }
+}
+
 /** Arabic, user-visible messages for SpeechRecognition error codes. */
 export function recognitionErrorMessage(code: string): string {
   switch (code) {

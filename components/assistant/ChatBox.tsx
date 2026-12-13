@@ -17,7 +17,7 @@ import {
   Camera,
 } from "lucide-react";
 import { ParsedAction, formatEgp } from "@/lib/types";
-import { pickArabicVoice, chunkForSpeech, recognitionErrorMessage } from "@/lib/voice";
+import { pickArabicVoice, chunkForSpeech, recognitionErrorMessage, microphoneErrorMessage } from "@/lib/voice";
 
 interface Message {
   id: string;
@@ -130,7 +130,7 @@ export default function ChatBox() {
     return () => window.speechSynthesis.removeEventListener("voiceschanged", loadVoices);
   }, []);
 
-  function toggleListening() {
+  async function toggleListening() {
     if (!recognitionRef.current) {
       setVoiceNotice("الإدخال الصوتي غير مدعوم في هذا المتصفح — استخدم Chrome أو Edge للتعرف على الصوت");
       return;
@@ -140,13 +140,24 @@ export default function ChatBox() {
     if (isListening) {
       recognitionRef.current.stop();
       setIsListening(false);
-    } else {
-      try {
-        recognitionRef.current.start();
-      } catch (err) {
-        console.error("Failed to start speech recognition", err);
-        setVoiceNotice("تعذر بدء الاستماع — جرّب مرة أخرى، وتأكد من إذن الميكروفون");
+      return;
+    }
+
+    try {
+      // Mic-permission preflight: a site whose permission was previously
+      // denied fails SpeechRecognition silently ("not-allowed", no prompt).
+      // Requesting the mic explicitly in this click handler reliably
+      // re-prompts when allowed, and names the exact remedy when blocked.
+      if (navigator.mediaDevices?.getUserMedia) {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        stream.getTracks().forEach((track) => track.stop());
       }
+      recognitionRef.current.start();
+    } catch (err) {
+      const name = err instanceof Error ? err.name : "";
+      console.error("Failed to start speech recognition", err);
+      if (name === "InvalidStateError") return; // already listening
+      setVoiceNotice(microphoneErrorMessage(name));
     }
   }
 
