@@ -10,6 +10,8 @@
  * Installed once by components/PwaBoot.tsx via installOfflineLayer().
  */
 
+import { getOrCreateDeviceId } from "./device";
+
 export type OfflineStatusEvent = CustomEvent<{
   offline: boolean;
   queued: number;
@@ -256,6 +258,17 @@ export function installOfflineLayer(): void {
     if (!matchesDataApi(path) || url.includes("/login") || url.includes("/logout")) {
       return nativeFetch(input, init);
     }
+
+    // Present this browser's device id so the server can enforce device
+    // blocks and session-device binding on every data-API request (F8).
+    try {
+      const did = getOrCreateDeviceId();
+      if (did) {
+        const h = new Headers(init?.headers);
+        h.set("x-device-id", did);
+        init = { ...(init || {}), headers: h };
+      }
+    } catch {}
 
     // Mutations: attempt the network; queue when offline.
     if (method !== "GET") {

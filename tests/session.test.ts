@@ -16,12 +16,12 @@ const NOW = Date.parse("2026-12-12T00:00:00Z");
 
 test("session cookie format round-trips id and version", () => {
   assert.equal(formatSessionCookieValue(42, 3), "42:3");
-  assert.deepEqual(parseSessionCookieValue("42:3"), { userId: 42, version: 3 });
+  assert.deepEqual(parseSessionCookieValue("42:3"), { userId: 42, version: 3, deviceFingerprint: null });
   assert.equal(formatSessionCookieValue(7, 0), "7:0");
 });
 
 test("legacy numeric cookies parse as version null (=0)", () => {
-  assert.deepEqual(parseSessionCookieValue("42"), { userId: 42, version: null });
+  assert.deepEqual(parseSessionCookieValue("42"), { userId: 42, version: null, deviceFingerprint: null });
   assert.equal(sessionVersionMatches(null, 0), true);
   assert.equal(sessionVersionMatches(null, undefined), true);
 });
@@ -33,6 +33,17 @@ test("post-migration legacy v0 cookies are REJECTED (existing users start at ver
   assert.equal(sessionVersionMatches(1, 1), true); // fresh login cookie at v1 accepted
   // New users default to 0 in DB and are issued v0 cookies:
   assert.equal(sessionVersionMatches(0, 0), true);
+});
+
+test("device-bound session format: fingerprint segment round-trips and validates", () => {
+  const fp = "0123456789abcdef";
+  assert.equal(formatSessionCookieValue(42, 3, fp), `42:3:${fp}`);
+  assert.deepEqual(parseSessionCookieValue(`42:3:${fp}`), { userId: 42, version: 3, deviceFingerprint: fp });
+  // Invalid fingerprints are dropped at issuance, never emitted:
+  assert.equal(formatSessionCookieValue(42, 3, "NOT-HEX!"), "42:3");
+  assert.equal(formatSessionCookieValue(42, 3, null), "42:3");
+  assert.equal(parseSessionCookieValue("42:3:XYZ"), null);
+  assert.equal(parseSessionCookieValue("42:3:0123"), null, "short fingerprint rejected");
 });
 
 test("bumped version invalidates every earlier cookie", () => {

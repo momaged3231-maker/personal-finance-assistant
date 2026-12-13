@@ -9,6 +9,7 @@ import {
   getImpersonationSession,
   isDeviceBlocked,
   persistUserDeviceId,
+  deviceFingerprint,
 } from "@/lib/auth";
 import { evaluatePlatformAccess, resolvePlatformRole } from "@/lib/subscription";
 import { writeAuditLog } from "@/lib/platform";
@@ -115,8 +116,19 @@ export async function POST(req: NextRequest) {
       }
       await persistUserDeviceId(user.id, loginDeviceId);
 
-      // Set cookie (versioned: server re-checks the version on every request)
-      cookieStore.set("finance_user_id", signValue(formatSessionCookieValue(user.id, getSessionVersion(user))), {
+      // Set cookie (versioned + device-bound when a device is known:
+      // server re-checks version, blocklist, and presented-device fingerprint)
+      const loginFpSource = loginDeviceId || user.device_id;
+      cookieStore.set(
+        "finance_user_id",
+        signValue(
+          formatSessionCookieValue(
+            user.id,
+            getSessionVersion(user),
+            loginFpSource ? deviceFingerprint(loginFpSource) : undefined
+          )
+        ),
+        {
         path: "/",
         httpOnly: true,
         sameSite: "lax",
@@ -198,7 +210,16 @@ export async function POST(req: NextRequest) {
       }).catch(() => {});
 
       // Auto login
-      cookieStore.set("finance_user_id", signValue(formatSessionCookieValue(newUserId, 0)), {
+      cookieStore.set(
+        "finance_user_id",
+        signValue(
+          formatSessionCookieValue(
+            newUserId,
+            0,
+            typeof deviceId === "string" && deviceId ? deviceFingerprint(deviceId) : undefined
+          )
+        ),
+        {
         path: "/",
         httpOnly: true,
         sameSite: "lax",

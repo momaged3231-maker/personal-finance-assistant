@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { randomBytes } from "crypto";
 import { cookies } from "next/headers";
-import { getUserByEmail, getSessionVersion, isDeviceBlocked, persistUserDeviceId } from "@/lib/auth";
+import { getUserByEmail, getSessionVersion, isDeviceBlocked, persistUserDeviceId, deviceFingerprint } from "@/lib/auth";
 import { formatSessionCookieValue } from "@/lib/session";
 import { requireSupabase } from "@/lib/supabase";
 import { signValue } from "@/lib/cookie-sign";
@@ -124,7 +124,13 @@ export async function POST(req: NextRequest) {
     const cookieStore = await cookies();
     cookieStore.set(
       "finance_user_id",
-      signValue(formatSessionCookieValue(user.id, getSessionVersion(user))),
+      signValue(
+        formatSessionCookieValue(
+          user.id,
+          getSessionVersion(user),
+          googleDeviceId || user.device_id ? deviceFingerprint(googleDeviceId || (user.device_id as string)) : undefined
+        )
+      ),
       {
         path: "/",
         httpOnly: true,

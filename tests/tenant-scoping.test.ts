@@ -62,7 +62,7 @@ test("F8: device blocking is enforced in auth path and mutated atomically with a
   // Enforcement inside requireActiveUser (every protected request):
   const reqIdx = auth.indexOf("export async function requireActiveUser()");
   const body = auth.slice(reqIdx, reqIdx + 2200);
-  assert.equal(body.includes("isDeviceBlocked(baseUser.device_id)"), true, "requireActiveUser must consult blocked_devices");
+  assert.equal(body.includes("isDeviceBlocked(presentedDeviceId || baseUser.device_id)"), true, "requireActiveUser must consult blocked_devices");
   // Login/register/google persist + check the presented device:
   const authRoute = read("app/api/auth/route.ts");
   assert.equal(authRoute.includes("isDeviceBlocked(loginDeviceId"), true);
@@ -79,6 +79,13 @@ test("F8: device blocking is enforced in auth path and mutated atomically with a
   for (const rel of ["app/login/page.tsx", "app/signup/page.tsx", "app/google/callback/page.tsx"]) {
     assert.equal(read(rel).includes("getOrCreateDeviceId()"), true, rel);
   }
+  // Fail-closed: DB error during blocklist check must THROW, never return false.
+  assert.equal(auth.includes("device block check unavailable"), true);
+  // Session-device binding: cookie fingerprint vs presented x-device-id enforced.
+  assert.equal(auth.includes("deviceFingerprint(presentedDeviceId) !== base.deviceFingerprint"), true);
+  assert.equal(auth.includes("getPresentedDeviceId"), true);
+  // Offline layer injects the device header on data-API requests:
+  assert.equal(read("lib/offline.ts").includes('"x-device-id"'), true);
 });
 
 test("F4: updateGamEya reads paid_amount scoped by user_id (no cross-tenant read)", () => {

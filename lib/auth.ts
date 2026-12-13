@@ -1,4 +1,5 @@
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
+import { createHash } from "crypto";
 import { requireSupabase } from "./supabase";
 import { verifyValue } from "./cookie-sign";
 import {
@@ -55,15 +56,35 @@ export async function getBaseSession(): Promise<SessionCookiePayload | null> {
   return readCookiePayload("finance_user_id");
 }
 
-/** True when this device id is on the admin blocklist (Phase 3.1/F8). */
+/**
+ * True when this device id is on the admin blocklist (Phase 3.1/F8).
+ * FAIL-CLOSED: a database error during the check THROWS rather than
+ * returning false — callers must not silently admit an unchecked device.
+ */
 export async function isDeviceBlocked(deviceId: string | null | undefined): Promise<boolean> {
   if (!deviceId) return false;
-  const { data } = await requireSupabase()
+  const { data, error } = await requireSupabase()
     .from("blocked_devices")
     .select("device_id")
     .eq("device_id", deviceId)
     .maybeSingle();
+  if (error) throw new Error(`device block check unavailable: ${error.message}`);
   return Boolean(data);
+}
+
+/** Stable short fingerprint of a device id for session binding (never the raw id). */
+export function deviceFingerprint(deviceId: string): string {
+  return createHash("sha256").update(deviceId).digest("hex").slice(0, 16);
+}
+
+/** Device id presented by the current request (offline layer injects x-device-id). */
+export async function getPresentedDeviceId(): Promise<string | null> {
+  try {
+    const v = (await headers()).get("x-device-id");
+    return v && v.trim() ? v.trim().slice(0, 128) : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Persist the browser device id on the user row at login/register (best-effort). */
@@ -153,7 +174,17 @@ export async function requireActiveUser(): Promise<ActiveUserContext> {
   if (!sessionVersionMatches(base.version, getSessionVersion(baseUser))) throw unauthorized();
   // Device block enforcement (F8): a blocked device loses access immediately,
   // even with an otherwise-valid session — checked on every protected request.
-  if (baseUser.device_id && (await isDeviceBlocked(baseUser.device_id))) throw forbidden();
+  // Fail-closed: isDeviceBlocked throws on DB error (propagates as 500, never a pass).
+  const presentedDeviceId = await getPresentedDeviceId();
+  if (await isDeviceBlocked(presentedDeviceId || baseUser.device_id)) throw forbidden();
+  // Session-device binding: if this cookie was issued bound to a device
+  // fingerprint, requests presenting a DIFFERENT device are rejected (a
+  // stolen cookie replayed from another browser profile does not work).
+  // Requests with no presented device (non-browser clients) fall back to the
+  // stored-device blocklist check above.
+  if (base.deviceFingerprint && presentedDeviceId) {
+    if (deviceFingerprint(presentedDeviceId) !== base.deviceFingerprint) throw forbidden();
+  }
 
   const baseRole = resolvePlatformRole(baseUser);
   const impersonating = Boolean(
