@@ -1,0 +1,66 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const root = process.cwd();
+
+test("voice: pickArabicVoice prefers ar-EG, then ar-SA, then any Arabic, then default", async () => {
+  const { pickArabicVoice } = await import("../lib/voice");
+  const en = { lang: "en-US", default: true, name: "EN" };
+  const sa = { lang: "ar-SA", name: "SA" };
+  const eg = { lang: "ar-EG", name: "EG" };
+  const otherAr = { lang: "ar-MA", name: "MA" };
+
+  assert.equal(pickArabicVoice([en, sa, eg])?.name, "EG");
+  assert.equal(pickArabicVoice([en, sa])?.name, "SA");
+  assert.equal(pickArabicVoice([en, otherAr])?.name, "MA");
+  assert.equal(pickArabicVoice([en])?.name, "EN", "falls back to the device default voice");
+  assert.equal(pickArabicVoice([]), null);
+});
+
+test("voice: chunkForSpeech bounds chunk length and preserves content", async () => {
+  const { chunkForSpeech } = await import("../lib/voice");
+
+  assert.deepEqual(chunkForSpeech("تمام."), ["تمام."]);
+
+  const long =
+    "مصاريفك النهاردة كانت كبيرة شوية. أكتر بند اتصرف كان البنزين. " +
+    "راجع التصنيفات في لوحة التحكم عشان تشوف التفاصيل. تحب أعملك تقرير أسبوعي؟";
+  const chunks = chunkForSpeech(long, 40);
+  assert.equal(chunks.length > 1, true);
+  for (const c of chunks) assert.equal(c.length <= 40, true, c);
+  const joined = chunks.join(" ");
+  for (const fragment of ["مصاريفك النهاردة", "البنزين", "تقرير أسبوعي"]) {
+    assert.equal(joined.includes(fragment), true, fragment);
+  }
+
+  // A single very long sentence is hard-split, not dropped.
+  const huge = "x".repeat(500);
+  const hugeChunks = chunkForSpeech(huge, 180);
+  assert.equal(hugeChunks.every((c) => c.length <= 180), true);
+  assert.equal(hugeChunks.join("").replace(/ /g, "").length, 500);
+});
+
+test("voice: recognition errors map to visible Arabic messages (aborted stays silent)", async () => {
+  const { recognitionErrorMessage } = await import("../lib/voice");
+  assert.match(recognitionErrorMessage("not-allowed"), /الميكروفون/);
+  assert.match(recognitionErrorMessage("no-speech"), /لم يُسمع/);
+  assert.match(recognitionErrorMessage("audio-capture"), /ميكروفون/);
+  assert.match(recognitionErrorMessage("network"), /الإنترنت/);
+  assert.equal(recognitionErrorMessage("aborted"), "");
+  assert.match(recognitionErrorMessage("something-else"), /حدث خطأ/);
+});
+
+test("regression: ChatBox uses device Arabic voice + chunked queue + visible voice notices", () => {
+  const chat = readFileSync(join(root, "components/assistant/ChatBox.tsx"), "utf8");
+  assert.equal(chat.includes("pickArabicVoice"), true, "selects a real Arabic device voice");
+  assert.equal(chat.includes("voiceschanged"), true, "refreshes async-loaded voices");
+  assert.equal(chat.includes("chunkForSpeech"), true, "long replies are chunked");
+  assert.equal(chat.includes("speakTokenRef"), true, "cancelled speech cannot resume stale chunks");
+  assert.equal(chat.includes("recognitionErrorMessage"), true, "mic errors are mapped for the user");
+  assert.equal(chat.includes("voiceNotice"), true, "voice problems render in the UI");
+  assert.equal(chat.includes('alert("خاصية التعرف'), false, "voice-unsupported uses the inline notice, not alert()");
+  // The old naive pattern (lang tag only, single utterance) must not return.
+  assert.equal(chat.includes('utterance.lang = "ar-SA";\n    utterance.rate'), false);
+});
