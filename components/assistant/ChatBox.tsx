@@ -17,6 +17,7 @@ import {
   Camera,
 } from "lucide-react";
 import { ParsedAction, formatEgp } from "@/lib/types";
+import { pickArabicVoice, chunkForSpeech, recognitionErrorMessage } from "@/lib/voice";
 
 interface Message {
   id: string;
@@ -53,6 +54,10 @@ export default function ChatBox() {
   const [isListening, setIsListening] = useState(false);
   const [autoSpeak, setAutoSpeak] = useState(false);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
+  const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
+  const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
+  // Invalidates queued utterance callbacks when speech is cancelled/replaced.
+  const speakTokenRef = useRef(0);
 
   const loadingPhrases = ["بجهز ردك...", "بقرأ حساباتك...", "بفكر في إجابة..."];
   const [loadingPhrase, setLoadingPhrase] = useState(loadingPhrases[0]);
@@ -101,6 +106,8 @@ export default function ChatBox() {
         recognition.onerror = (event: any) => {
           console.error("Speech recognition error:", event.error);
           setIsListening(false);
+          const message = recognitionErrorMessage(String(event.error || ""));
+          if (message) setVoiceNotice(message);
         };
 
         recognition.onend = () => {
@@ -112,11 +119,23 @@ export default function ChatBox() {
     }
   }, []);
 
+  // Device voices load asynchronously — refresh the cache when they arrive.
+  useEffect(() => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    const loadVoices = () => {
+      voicesRef.current = window.speechSynthesis.getVoices();
+    };
+    loadVoices();
+    window.speechSynthesis.addEventListener("voiceschanged", loadVoices);
+    return () => window.speechSynthesis.removeEventListener("voiceschanged", loadVoices);
+  }, []);
+
   function toggleListening() {
     if (!recognitionRef.current) {
-      alert("خاصية التعرف على الصوت متاحة بشكل ممتاز على متصفحات Google Chrome و Microsoft Edge.");
+      setVoiceNotice("الإدخال الصوتي غير مدعوم في هذا المتصفح — استخدم Chrome أو Edge للتعرف على الصوت");
       return;
     }
+    setVoiceNotice(null);
 
     if (isListening) {
       recognitionRef.current.stop();
@@ -126,6 +145,7 @@ export default function ChatBox() {
         recognitionRef.current.start();
       } catch (err) {
         console.error("Failed to start speech recognition", err);
+        setVoiceNotice("تعذر بدء الاستماع — جرّب مرة أخرى، وتأكد من إذن الميكروفون");
       }
     }
   }
@@ -186,36 +206,71 @@ export default function ChatBox() {
     }
   }
 
-  // Text to Speech
+  // Text to Speech: pick a real Arabic device voice (a lang tag alone often
+  // yields silence) and queue the reply in chunks (Chromium cuts off very
+  // long single utterances). Failures are shown to the user, not swallowed.
   function speakText(text: string, msgId?: string) {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+      setVoiceNotice("النطق الصوتي غير مدعوم في هذا المتصفح — جرّب Chrome أو Edge");
+      return;
+    }
 
-    if (speakingId) {
+    if (speakingId && speakingId === msgId) {
+      speakTokenRef.current += 1;
       window.speechSynthesis.cancel();
       setSpeakingId(null);
-      if (speakingId === msgId) return;
+      return;
+    }
+    if (speakingId) {
+      speakTokenRef.current += 1;
+      window.speechSynthesis.cancel();
+      setSpeakingId(null);
     }
 
     const clean = text
       .replace(/[*_#•]/g, "")
       .replace(/[\u{1F600}-\u{1F64F}\u{1F300}-\u{1F5FF}\u{1F680}-\u{1F6FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/gu, "")
       .trim();
+    if (!clean) return;
 
-    const utterance = new SpeechSynthesisUtterance(clean);
-    utterance.lang = "ar-SA";
-    utterance.rate = 1.0;
+    const freshVoices = window.speechSynthesis.getVoices();
+    if (freshVoices.length) voicesRef.current = freshVoices;
+    const voice = pickArabicVoice(voicesRef.current);
+    const chunks = chunkForSpeech(clean);
+    const token = ++speakTokenRef.current;
 
     if (msgId) setSpeakingId(msgId);
+    setVoiceNotice(null);
 
-    utterance.onend = () => {
-      setSpeakingId(null);
+    let idx = 0;
+    const speakNext = () => {
+      if (token !== speakTokenRef.current) return; // cancelled or replaced
+      if (idx >= chunks.length) {
+        setSpeakingId(null);
+        return;
+      }
+      const utterance = new SpeechSynthesisUtterance(chunks[idx]);
+      idx += 1;
+      if (voice) {
+        utterance.voice = voice;
+        utterance.lang = voice.lang;
+      } else {
+        utterance.lang = "ar-SA";
+      }
+      utterance.rate = 1.0;
+      utterance.onend = () => {
+        if (token === speakTokenRef.current) speakNext();
+      };
+      utterance.onerror = () => {
+        if (token !== speakTokenRef.current) return;
+        setSpeakingId(null);
+        setVoiceNotice(
+          "تعذر تشغيل الصوت على هذا الجهاز — تأكد من تثبيت صوت عربي (إعدادات الجهاز ← النطق/اللغة) ثم حاول مرة أخرى"
+        );
+      };
+      window.speechSynthesis.speak(utterance);
     };
-
-    utterance.onerror = () => {
-      setSpeakingId(null);
-    };
-
-    window.speechSynthesis.speak(utterance);
+    speakNext();
   }
 
   // Auto-scroll
@@ -663,6 +718,19 @@ export default function ChatBox() {
             className="px-2 py-0.5 rounded-lg bg-rose-600 text-white text-[11px] font-bold"
           >
             إيقاف
+          </button>
+        </div>
+      )}
+
+      {/* Voice notice (mic/TTS problems are shown, never silent) */}
+      {voiceNotice && (
+        <div className="px-4 py-2 bg-amber-500/15 border-t border-amber-500/30 flex items-center justify-between gap-3 text-xs text-amber-300">
+          <span className="font-bold">{voiceNotice}</span>
+          <button
+            onClick={() => setVoiceNotice(null)}
+            className="px-2 py-0.5 rounded-lg bg-amber-600 text-white text-[11px] font-bold shrink-0"
+          >
+            إغلاق
           </button>
         </div>
       )}
