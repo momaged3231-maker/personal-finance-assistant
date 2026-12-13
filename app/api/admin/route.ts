@@ -17,6 +17,7 @@ import {
   adminUpdateSystemSetting,
   getAuditLog,
   PlatformAccessDeniedError,
+  shapeAdminPayload,
   writeAuditLog,
 } from "@/lib/platform";
 import { hashPassword } from "@/lib/password";
@@ -81,14 +82,21 @@ export async function GET() {
     const auditRecent =
       role === "super_admin" || role === "readonly_admin" ? await getAuditLog(50) : [];
 
+    // Role-specific DTOs (F11): least-privilege fields/sections per role.
+    // Secret-like platform values are additionally redacted for everyone.
+    const shaped = shapeAdminPayload(
+      {
+        users,
+        blockedDevices,
+        liveVisitors,
+        systemSettings: redactSettings(await getSystemSettings()),
+        auditRecent,
+      },
+      role
+    );
     return NextResponse.json({
-      users,
-      blockedDevices,
-      liveVisitors,
-      // Secret-like platform values are never returned in full, even to admins.
-      systemSettings: redactSettings(await getSystemSettings()),
+      ...shaped,
       myRole: role,
-      auditRecent,
       stats: {
         totalUsers: users.length,
         activeSubscriptions,

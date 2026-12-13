@@ -151,6 +151,57 @@ export async function writeAuditLog(entry: AuditLogEntryInput): Promise<void> {
   if (error) throw error;
 }
 
+// ---------------------------------------------------------------------------
+// Role-specific admin DTOs (Phase 3.1 / F11): least-privilege field allowlists.
+// The shared admin GET previously shipped SELECT * rows (minus password /
+// session_version) plus device lists, visitor rows and settings to every
+// admin role. Each role now receives only what its workflows need.
+// ---------------------------------------------------------------------------
+
+const USER_FIELDS_BY_ROLE: Record<PlatformRole, string[]> = {
+  super_admin: ["id", "name", "email", "plan", "status", "expires_at", "platform_role", "is_admin", "is_blocked", "device_id", "created_at"],
+  support_admin: ["id", "name", "email", "plan", "status", "expires_at", "is_blocked", "created_at"],
+  billing_admin: ["id", "name", "email", "plan", "status", "expires_at", "created_at"],
+  readonly_admin: ["id", "name", "plan", "status", "created_at"],
+};
+
+export function shapeUsersForRole(
+  users: Array<Record<string, unknown>>,
+  role: PlatformRole
+): Array<Record<string, unknown>> {
+  const fields = USER_FIELDS_BY_ROLE[role];
+  return users.map((u) => {
+    const out: Record<string, unknown> = {};
+    for (const f of fields) {
+      if (f in u) out[f] = u[f];
+    }
+    return out;
+  });
+}
+
+export interface AdminPayloadParts {
+  users: Array<Record<string, unknown>>;
+  blockedDevices: Array<Record<string, unknown>>;
+  liveVisitors: Array<Record<string, unknown>>;
+  systemSettings: Record<string, string>;
+  auditRecent: Array<Record<string, unknown>>;
+}
+
+/**
+ * Gate whole sections by role: device list only super/support, live visitors
+ * and platform settings only super, audit log only super/readonly.
+ * (Secret-like setting values are additionally redacted by the caller.)
+ */
+export function shapeAdminPayload(parts: AdminPayloadParts, role: PlatformRole) {
+  return {
+    users: shapeUsersForRole(parts.users, role),
+    blockedDevices: role === "super_admin" || role === "support_admin" ? parts.blockedDevices : [],
+    liveVisitors: role === "super_admin" ? parts.liveVisitors : [],
+    systemSettings: role === "super_admin" ? parts.systemSettings : {},
+    auditRecent: role === "super_admin" || role === "readonly_admin" ? parts.auditRecent : [],
+  };
+}
+
 export async function getAuditLog(limit = 50): Promise<Array<Record<string, unknown>>> {
   const { data, error } = await requireSupabase()
     .from("audit_log")

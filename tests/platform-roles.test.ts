@@ -100,6 +100,59 @@ test("impersonation cookie format: round-trip, expiry, legacy rejection", () => 
   assert.equal(parseImpersonationCookieValue(undefined, NOW), null);
 });
 
+test("F11: shapeUsersForRole gives each role only its field allowlist", async () => {
+  const { shapeUsersForRole } = await import("../lib/platform");
+  const row = {
+    id: 5, name: "Cust", email: "c@x.test", plan: "monthly", status: "active",
+    expires_at: "2027-01-01", platform_role: "billing_admin", is_admin: true,
+    is_blocked: 0, device_id: "dev-123", created_at: "2026-01-01", password: "x", session_version: 3,
+  };
+  const keys = (r: string) => Object.keys(shapeUsersForRole([row], r as never)[0]).sort();
+
+  assert.deepEqual(keys("super_admin"), ["created_at", "device_id", "email", "expires_at", "id", "is_admin", "is_blocked", "name", "plan", "platform_role", "status"]);
+  assert.deepEqual(keys("support_admin"), ["created_at", "email", "expires_at", "id", "is_blocked", "name", "plan", "status"]);
+  assert.deepEqual(keys("billing_admin"), ["created_at", "email", "expires_at", "id", "name", "plan", "status"]);
+  assert.deepEqual(keys("readonly_admin"), ["created_at", "id", "name", "plan", "status"]);
+  // Secrets/session internals never ship at any role:
+  for (const r of ["super_admin", "support_admin", "billing_admin", "readonly_admin"]) {
+    assert.equal("password" in shapeUsersForRole([row], r as never)[0], false, r);
+    assert.equal("session_version" in shapeUsersForRole([row], r as never)[0], false, r);
+  }
+});
+
+test("F11: shapeAdminPayload gates devices/visitors/settings/audit by role", async () => {
+  const { shapeAdminPayload } = await import("../lib/platform");
+  const parts = {
+    users: [{ id: 1, device_id: "d", email: "a@b.c" }],
+    blockedDevices: [{ device_id: "d" }],
+    liveVisitors: [{ ip_address: "1.2.3.4" }],
+    systemSettings: { platform_name: "Sahby", ai_api_key: "k" },
+    auditRecent: [{ id: 9 }],
+  };
+  const sup = shapeAdminPayload(parts, "super_admin");
+  assert.equal(sup.blockedDevices.length, 1);
+  assert.equal(sup.liveVisitors.length, 1);
+  assert.equal(Object.keys(sup.systemSettings).length, 2);
+  assert.equal(sup.auditRecent.length, 1);
+
+  const sup2 = shapeAdminPayload(parts, "support_admin");
+  assert.equal(sup2.blockedDevices.length, 1, "support may block devices");
+  assert.equal(sup2.liveVisitors.length, 0, "support must not see visitor data");
+  assert.deepEqual(sup2.systemSettings, {}, "support must not see platform settings");
+  assert.equal(sup2.auditRecent.length, 0, "support must not read audit log");
+
+  const bil = shapeAdminPayload(parts, "billing_admin");
+  assert.equal(bil.blockedDevices.length, 0);
+  assert.deepEqual(bil.systemSettings, {});
+  assert.equal(bil.auditRecent.length, 0);
+
+  const ro = shapeAdminPayload(parts, "readonly_admin");
+  assert.equal(ro.blockedDevices.length, 0);
+  assert.equal(ro.liveVisitors.length, 0);
+  assert.deepEqual(ro.systemSettings, {});
+  assert.equal(ro.auditRecent.length, 1, "readonly may read audit");
+});
+
 test("regression: schema has platform_role, audit_log, atomic RPCs with execute revoked from PUBLIC", () => {
   const schema = readFileSync(join(root, "supabase_schema.sql"), "utf8");
   assert.equal(schema.includes("platform_role TEXT"), true);
