@@ -49,6 +49,40 @@
 Unit suite: **99/99** (incl. platform-role matrix, impersonation format/expiry,
 schema guards) · `tsc` clean · build passes · lint at pre-existing baseline.
 
+## Phase 3.1 addendum (admin-control hardening)
+
+- **F10 — last-super race** (`55170df`): `admin_set_platform_role` now takes
+  `pg_advisory_xact_lock(724001)` before resolving the actor and re-checking
+  the super-admin count. Reproduced pre-fix on staging PostgreSQL: 6/6
+  concurrent mutually-demoting attempts **both succeeded, leaving 0 super
+  admins**. Post-fix: exactly 1 succeeds per attempt, 1 remains, loser denied.
+- **F11 — role DTOs** (`2d66fc9`): admin GET no longer ships `SELECT *` rows;
+  per-role field allowlists (super: ops fields incl. device/platform role;
+  support: contact+status+blocked; billing: subscription fields; readonly:
+  aggregates-grade fields, no email/device). Blocked-device list only
+  super/support, live visitors + platform settings super only, audit
+  super/readonly. Stats remain counts-only for all admin roles. Matrix tests pin this.
+- **F12 — subscription validation** (`26e5987`): plan/status allowlists +
+  integer grant days (1..3650) + expiry parsing/normalization
+  (`free`/`lifetime` → null expiry) enforced at API **and** inside the RPC
+  (`INVALID_SUBSCRIPTION_INPUT` → HTTP 400); DB CHECKs remain backstop.
+- **F5 completion** (`0a7e03a`): Providers tab now writes **only** via the
+  audited `update_system_setting` RPC (one reason prompt per action, legacy
+  key auto-migrated once); reads merge `system_settings` over legacy admin-row
+  fallback. Read-path fallback retained until legacy values are confirmed migrated.
+- **F8 — device blocks** (`c497a1a`): enforced in `requireActiveUser` (every
+  protected request) and at email/Google login+register (presented or stored
+  device checked, device persisted on success; clients send a stable
+  per-browser id). Block/unblock+audit are atomic RPCs — staging SQL proof:
+  billing denial leaves no device/audit rows; super block/unblock each write
+  device row + audit row together. HTTP-level login-denial E2E: **NOT TESTED**
+  (logic + SQL verified; no PostgREST stack round for this item).
+- **Legacy admin inventory** (prod read-only): exactly **2** accounts carry
+  `is_admin=true` and no `platform_role` column exists in prod yet — both are
+  lifetime/active and therefore resolve to `super_admin` under the compat
+  mapping. Full identities were reported to the owner privately (not committed);
+  explicit role assignment in prod remains a separately-approved operation.
+
 ## Remaining (explicit)
 
 - **F1 production exposure**: fix proven on staging; applying the grants/view
@@ -57,6 +91,6 @@ schema guards) · `tsc` clean · build passes · lint at pre-existing baseline.
   (mutation-id dedupe), not implemented in Phase 3.
 - **F8** device-block enforcement, **F9** diagnostics-role scoping + `ping_live`
   decision: backlog.
-- Providers-tab write-path migration to `system_settings` (reads already migrated).
+- Providers-tab write-path migration: **done** in Phase 3.1 (see addendum); legacy read fallback retained until values are confirmed migrated.
 - Super Admin UI is a single-page control center; per-section routes/metrics
   depth (revenue time-series, usage counters per tenant) are future work.
