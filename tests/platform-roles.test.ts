@@ -276,6 +276,16 @@ test("owner directive regression: finance settings endpoint blocks/strips AI key
   assert.equal(ai.includes("aiTone ? `"), true, "tone is actually injected into the prompt");
 });
 
+test("owner directive UI: AI/providers tabs render only for super admin; personal memory stays customer-owned", () => {
+  const settings = readFileSync(join(root, "app/settings/page.tsx"), "utf8");
+  assert.equal(settings.includes('activeTab === "providers" && isSuperAdmin'), true);
+  assert.equal(settings.includes('activeTab === "ai" && isSuperAdmin'), true);
+  assert.equal(settings.includes('activeTab === "providers" && isAdmin'), false);
+  // The customer's own assistant-memory notes remain available in Personal tab:
+  assert.equal(settings.includes("ذاكرة المساعد عني"), true);
+  assert.equal(settings.includes("assistant_memory"), true);
+});
+
 test("regression: schema has platform_role, audit_log, atomic RPCs with execute revoked from PUBLIC", () => {
   const schema = readFileSync(join(root, "supabase_schema.sql"), "utf8");
   assert.equal(schema.includes("platform_role TEXT"), true);
