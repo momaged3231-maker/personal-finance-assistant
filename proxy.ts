@@ -11,7 +11,13 @@ function secure(res: NextResponse, request: NextRequest): NextResponse {
   res.headers.set("X-Frame-Options", "DENY");
   res.headers.set("X-Content-Type-Options", "nosniff");
   res.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
-  res.headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  // microphone=(self): the assistant's voice input is a same-origin feature.
+  // microphone=() here made every getUserMedia/SpeechRecognition call fail
+  // instantly ("Permissions policy violation: microphone is not allowed in
+  // this document") regardless of the browser's own site permission — the
+  // site permission toggle could be ON while the mic still refused to work.
+  // camera stays locked (receipt capture uses a file input, not getUserMedia).
+  res.headers.set("Permissions-Policy", "camera=(), microphone=(self), geolocation=()");
   res.headers.set("Cross-Origin-Opener-Policy", "same-origin");
   if (request.nextUrl.protocol === "https:") {
     res.headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");

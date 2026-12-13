@@ -63,6 +63,22 @@ test("voice: microphone permission failures name the exact remedy", async () => 
   assert.match(microphoneErrorMessage("SomethingElse"), /ميكروفون/);
 });
 
+test("regression: proxy Permissions-Policy must allow same-origin microphone (voice input)", () => {
+  // Root cause of "المايك مش شغال" with the Chrome site toggle ON: the proxy
+  // sent microphone=() — a document policy block that makes getUserMedia and
+  // SpeechRecognition fail instantly ("Permissions policy violation:
+  // microphone is not allowed in this document") regardless of the
+  // browser-level site permission.
+  const proxy = readFileSync(join(root, "proxy.ts"), "utf8");
+  assert.equal(proxy.includes("microphone=(self)"), true, "same-origin mic allowed for voice input");
+  assert.equal(
+    proxy.includes('"camera=(), microphone=(), geolocation=()"'),
+    false,
+    "the old policy-disabled header value must be gone"
+  );
+  assert.equal(proxy.includes("camera=()"), true, "camera remains locked (file-input capture only)");
+});
+
 test("regression: ChatBox uses device Arabic voice + chunked queue + visible voice notices", () => {
   const chat = readFileSync(join(root, "components/assistant/ChatBox.tsx"), "utf8");
   assert.equal(chat.includes("pickArabicVoice"), true, "selects a real Arabic device voice");
