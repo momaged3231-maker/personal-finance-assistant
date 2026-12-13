@@ -277,6 +277,144 @@ export function stripAiSettings(
   return out;
 }
 
+// ---------------------------------------------------------------------------
+// Server-only AI secrets (owner directive: provider keys NEVER reach the
+// website — not the super admin's browser either). Values stay in
+// system_settings / env on the server; clients receive "[redacted]" plus
+// presence metadata (which keys/providers are configured), and every
+// provider-facing operation (test, model import, fallback chain) executes
+// server-side against the stored keys.
+// ---------------------------------------------------------------------------
+
+const SECRET_SETTING_KEY_RE = /(key|secret|token|password)/i;
+
+export function isClientSecretSettingKey(key: string): boolean {
+  return isSecretAiSettingKey(key) || SECRET_SETTING_KEY_RE.test(key);
+}
+
+export function redactSystemSettingsForClient(settings: Record<string, string>): {
+  settings: Record<string, string>;
+  configuredSettingKeys: string[];
+} {
+  const out: Record<string, string> = {};
+  const configuredSettingKeys: string[] = [];
+  for (const [k, v] of Object.entries(settings)) {
+    if (isClientSecretSettingKey(k)) {
+      if (v) configuredSettingKeys.push(k);
+      out[k] = "[redacted]";
+    } else {
+      out[k] = v;
+    }
+  }
+  return { settings: out, configuredSettingKeys };
+}
+
+export interface ServerFallbackEntry {
+  provider: string;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+}
+
+/** Server-side only: parse the stored fallback chain (contains API keys). */
+export function parseFallbackChainServer(raw?: string | null): ServerFallbackEntry[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((e): e is Record<string, unknown> => Boolean(e) && typeof e === "object")
+      .map((e) => ({
+        provider: String(e.provider || ""),
+        baseUrl: String(e.baseUrl || ""),
+        apiKey: String(e.apiKey || ""),
+        model: String(e.model || ""),
+      }))
+      .filter((e) => e.provider);
+  } catch {
+    return [];
+  }
+}
+
+/** Client-safe chain shape: membership/model only, never key material. */
+export function sanitizeFallbackChainForClient(
+  chain: ServerFallbackEntry[]
+): Array<{ provider: string; baseUrl: string; model: string }> {
+  return chain.map(({ provider, baseUrl, model }) => ({ provider, baseUrl, model }));
+}
+
+export function upsertFallbackEntry(
+  chain: ServerFallbackEntry[],
+  entry: ServerFallbackEntry
+): ServerFallbackEntry[] {
+  return [...chain.filter((f) => f.provider !== entry.provider), entry];
+}
+
+export function removeFallbackEntry(
+  chain: ServerFallbackEntry[],
+  providerId: string
+): ServerFallbackEntry[] {
+  return chain.filter((f) => f.provider !== providerId);
+}
+
+/**
+ * Resolve a provider's stored key on the server: platform settings first
+ * (per-provider key, primary shared key, key embedded in the stored chain),
+ * then the legacy admin-row settings as a migration fallback.
+ */
+export function resolveStoredProviderKey(
+  sys: Record<string, string>,
+  providerId: string,
+  legacy?: Record<string, string>
+): string {
+  const fromChain = (raw?: string | null) =>
+    parseFallbackChainServer(raw).find((f) => f.provider === providerId && f.apiKey)?.apiKey || "";
+  return (
+    sys[`ai_key_${providerId}`] ||
+    (sys.ai_provider === providerId ? sys.ai_api_key || "" : "") ||
+    fromChain(sys.ai_fallbacks) ||
+    legacy?.[`ai_key_${providerId}`] ||
+    (legacy && legacy.ai_provider === providerId ? legacy.ai_api_key || "" : "") ||
+    fromChain(legacy?.ai_fallbacks) ||
+    ""
+  );
+}
+
+/**
+ * Deep-redact secret material from audit payloads before they leave the
+ * server: secret-named fields, snapshots of secret settings ({key, value}),
+ * and apiKeys embedded in JSON-string values (the ai_fallbacks chain).
+ */
+export function redactSecretMaterial(value: unknown): unknown {
+  if (typeof value === "string") {
+    if (value.includes("apiKey")) {
+      try {
+        const parsed = JSON.parse(value) as unknown;
+        return JSON.stringify(redactSecretMaterial(parsed));
+      } catch {
+        return value;
+      }
+    }
+    return value;
+  }
+  if (Array.isArray(value)) return value.map((v) => redactSecretMaterial(v));
+  if (value && typeof value === "object") {
+    const obj = value as Record<string, unknown>;
+    const snapshotKey = typeof obj.key === "string" ? obj.key : null;
+    const snapshotIsSecret = snapshotKey ? isClientSecretSettingKey(snapshotKey) : false;
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(obj)) {
+      if (SECRET_SETTING_KEY_RE.test(k) || (snapshotIsSecret && k === "value")) {
+        out[k] = "[redacted]";
+      } else {
+        out[k] = redactSecretMaterial(v);
+      }
+    }
+    return out;
+  }
+  return value;
+}
+
 export async function getAuditLog(limit = 50): Promise<Array<Record<string, unknown>>> {
   const { data, error } = await requireSupabase()
     .from("audit_log")
@@ -284,5 +422,9 @@ export async function getAuditLog(limit = 50): Promise<Array<Record<string, unkn
     .order("created_at", { ascending: false })
     .limit(limit);
   if (error) throw error;
-  return (data || []) as Array<Record<string, unknown>>;
+  return ((data || []) as Array<Record<string, unknown>>).map((row) => ({
+    ...row,
+    before_data: redactSecretMaterial(row.before_data),
+    after_data: redactSecretMaterial(row.after_data),
+  }));
 }

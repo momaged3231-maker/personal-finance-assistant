@@ -286,6 +286,112 @@ test("owner directive UI: AI/providers tabs render only for super admin; persona
   assert.equal(settings.includes("assistant_memory"), true);
 });
 
+test("owner directive: AI provider keys never reach the browser (redaction + presence metadata)", async () => {
+  const {
+    redactSystemSettingsForClient,
+    redactSecretMaterial,
+    resolveStoredProviderKey,
+    parseFallbackChainServer,
+    upsertFallbackEntry,
+    removeFallbackEntry,
+    sanitizeFallbackChainForClient,
+  } = await import("../lib/platform");
+
+  const fb = JSON.stringify([
+    { provider: "groq", baseUrl: "https://api.groq.com/openai/v1", apiKey: "sk-chain", model: "llama" },
+  ]);
+  const { settings, configuredSettingKeys } = redactSystemSettingsForClient({
+    ai_provider: "openrouter",
+    ai_key_openai: "sk-live",
+    ai_api_key: "sk-shared",
+    ai_fallbacks: fb,
+    ai_tone: "friendly",
+    custom_token: "tok-value",
+  });
+  assert.equal(settings.ai_key_openai, "[redacted]");
+  assert.equal(settings.ai_api_key, "[redacted]");
+  assert.equal(settings.ai_fallbacks, "[redacted]");
+  assert.equal(settings.custom_token, "[redacted]");
+  assert.equal(settings.ai_provider, "openrouter");
+  assert.equal(settings.ai_tone, "friendly");
+  for (const k of ["ai_key_openai", "ai_api_key", "ai_fallbacks", "custom_token"]) {
+    assert.equal(configuredSettingKeys.includes(k), true, k);
+  }
+  assert.equal(JSON.stringify(settings).includes("sk-live"), false);
+  assert.equal(JSON.stringify(settings).includes("sk-chain"), false);
+  assert.equal(JSON.stringify(settings).includes("tok-value"), false);
+
+  // Audit payloads: secret snapshots and keys embedded in JSON strings.
+  const red = redactSecretMaterial({
+    after_data: { key: "ai_fallbacks", value: fb },
+    before_data: { password: "plain-old", session_version: 2 },
+  }) as { after_data: { value: string }; before_data: { password: string; session_version: number } };
+  assert.equal(JSON.stringify(red).includes("sk-chain"), false);
+  assert.equal(red.after_data.value, "[redacted]");
+  assert.equal(red.before_data.password, "[redacted]");
+  assert.equal(red.before_data.session_version, 2);
+  const chainStr = redactSecretMaterial(
+    JSON.stringify([{ provider: "groq", apiKey: "sk-chain", model: "m" }])
+  ) as string;
+  assert.equal(chainStr.includes("sk-chain"), false);
+  assert.equal(chainStr.includes("[redacted]"), true);
+
+  // Server-side stored-key resolution + chain ops.
+  const sys = {
+    ai_key_groq: "k-groq",
+    ai_provider: "openrouter",
+    ai_api_key: "k-shared",
+    ai_fallbacks: fb,
+  };
+  assert.equal(resolveStoredProviderKey(sys, "groq"), "k-groq");
+  assert.equal(resolveStoredProviderKey(sys, "openrouter"), "k-shared");
+  assert.equal(resolveStoredProviderKey(sys, "openai"), "");
+  assert.equal(resolveStoredProviderKey({}, "groq", { ai_fallbacks: fb }), "sk-chain");
+  const chain = parseFallbackChainServer(fb);
+  assert.equal(chain[0].apiKey, "sk-chain");
+  const up = upsertFallbackEntry(chain, {
+    provider: "groq",
+    baseUrl: "https://x",
+    apiKey: "k-groq",
+    model: "m2",
+  });
+  assert.equal(up.length, 1);
+  assert.equal(up[0].model, "m2");
+  assert.equal(removeFallbackEntry(up, "groq").length, 0);
+  assert.deepEqual(sanitizeFallbackChainForClient(chain), [
+    { provider: "groq", baseUrl: "https://api.groq.com/openai/v1", model: "llama" },
+  ]);
+});
+
+test("owner directive regression: no key material flows to the browser (admin payload, ProvidersTab, provider proxies)", () => {
+  const admin = readFileSync(join(root, "app/api/admin/route.ts"), "utf8");
+  assert.equal(admin.includes("redactSystemSettingsForClient"), true);
+  assert.equal(admin.includes("? await getSystemSettings() : redactSettings"), false, "super no longer receives raw system settings");
+  assert.equal(admin.includes("ai_fallback_upsert"), true);
+  assert.equal(admin.includes("configuredProviders"), true);
+  assert.equal(admin.includes('String(value) === "[redacted]"'), true, "redaction mask can never overwrite a stored secret");
+
+  const tab = readFileSync(join(root, "components/ProvidersTab.tsx"), "utf8");
+  assert.equal(tab.includes("/api/ai/models"), true);
+  assert.equal(tab.includes("ai_fallback_upsert"), true);
+  assert.equal(tab.includes("configuredProviders"), true);
+  assert.equal(tab.includes("legacy.ai_api_key"), false, "no legacy key migration through the browser");
+  assert.equal(tab.includes("`${p.baseUrl.replace"), false, "no direct browser->provider calls");
+  assert.equal(tab.includes("setDraftKey(keys"), false, "key field never prefilled from payloads");
+  assert.equal(tab.includes("[`ai_key_${prov.id}`] || \"\""), false, "client never reads stored key values");
+
+  const testRoute = readFileSync(join(root, "app/api/ai/test/route.ts"), "utf8");
+  assert.equal(testRoute.includes("resolveStoredProviderKey"), true);
+  const modelsRoute = readFileSync(join(root, "app/api/ai/models/route.ts"), "utf8");
+  assert.equal(modelsRoute.includes('requirePlatformAccess("system_setting")'), true);
+
+  const ai = readFileSync(join(root, "lib/ai.ts"), "utf8");
+  assert.equal(ai.includes("sys[`ai_key_${fb.provider}`]"), true, "runtime chain prefers stored platform keys");
+
+  const schema = readFileSync(join(root, "supabase_schema.sql"), "utf8");
+  assert.equal(schema.includes("p_key = 'ai_fallbacks'"), true, "audit redaction covers the fallback chain");
+});
+
 test("regression: schema has platform_role, audit_log, atomic RPCs with execute revoked from PUBLIC", () => {
   const schema = readFileSync(join(root, "supabase_schema.sql"), "utf8");
   assert.equal(schema.includes("platform_role TEXT"), true);

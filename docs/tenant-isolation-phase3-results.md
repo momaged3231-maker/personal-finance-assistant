@@ -139,6 +139,37 @@ tone/persona writes, 200 on own memory; customer settings payload contains no
 AI keys; support (non-super platform role) equally denied; super writes persona
 (200) while secret writes via finance remain 403 and GET strips them even for super.
 
+## Owner directive addendum 2 — AI keys/providers live on the server only
+
+Per owner instruction ("مفاتيح ومزودو AI مش على الموقع دايما على السيرفر"):
+
+- **No secret value reaches any browser, super admin included.** `/api/admin`
+  now redacts secret system settings (`ai_key_*`, `ai_api_key`, `openai_key`,
+  `ai_fallbacks`, any `*key*/*secret*/*token*/*password*` setting) to
+  `[redacted]` for every role and returns presence metadata instead
+  (`configuredSettingKeys`, `configuredProviders`, sanitized `fallbackChain`
+  without `apiKey` fields). Writing the mask back is rejected (400) so a
+  redacted round-trip can never overwrite a stored secret.
+- **ProvidersTab holds no key material:** key fields start empty (a typed key
+  exists only in session memory until saved, then is cleared); connection
+  state derives from server-reported presence; the dead legacy-key browser
+  migration is removed.
+- **All provider-facing operations execute server-side:** model import moved
+  from direct browser→provider calls to `/api/ai/models` (super-only, rate
+  limited); provider testing (`/api/ai/test`) resolves the stored platform
+  key server-side when no key is typed; the fallback chain is built by new
+  audited admin actions (`ai_fallback_upsert`/`ai_fallback_remove`) that
+  resolve stored keys themselves — the client never embeds `apiKey`.
+- **Runtime chain** (`getProviderChain`) prefers the stored platform key
+  (`ai_key_<provider>`) over any legacy embedded key.
+- **Audit hygiene:** audit rows are deep-redacted before leaving the server
+  (secret snapshots and `apiKey`s inside JSON strings), and the
+  `admin_update_system_setting` RPC now treats `ai_fallbacks` as secret so
+  new audit rows store `[redacted]` at the source.
+- Verification: `npm test` 111/111, `tsc` clean, build passes, lint at
+  baseline (36 errors pre-existing). Production smoke after deploy recorded
+  on the follow-up PR.
+
 ## Remaining (explicit)
 
 - **F1 production exposure**: fix proven on staging; applying the grants/view

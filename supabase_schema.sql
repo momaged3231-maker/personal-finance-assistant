@@ -597,7 +597,7 @@ BEGIN
   INSERT INTO public.system_settings (key, value, description, updated_at)
   VALUES (p_key, p_value, p_description, now())
   ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, description = EXCLUDED.description, updated_at = now();
-  v_secret := p_key ~* '(key|secret|token|password)';
+  v_secret := (p_key ~* '(key|secret|token|password)') OR p_key = 'ai_fallbacks';
   v_after := jsonb_build_object('key', p_key, 'value', CASE WHEN v_secret THEN '[redacted]' ELSE p_value END);
   INSERT INTO public.audit_log (actor_user_id, actor_role, action, target_table, target_id, reason, before_data, after_data, ip_address)
   VALUES (p_actor_id, v_role, 'update_system_setting', 'system_settings', NULL, p_reason,

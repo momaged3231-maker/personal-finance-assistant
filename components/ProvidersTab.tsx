@@ -14,7 +14,9 @@ import {
 import { AI_PROVIDERS, AiProvider } from "@/lib/providers";
 
 type TestResult = { ok: boolean; message: string; detail?: string };
-type ChainEntry = { provider: string; baseUrl: string; apiKey: string; model: string };
+// Client-safe on purpose: the browser never holds provider keys. The chain
+// is managed server-side (ai_fallback_upsert/remove) from stored keys.
+type ChainEntry = { provider: string; baseUrl: string; model: string };
 
 export default function ProvidersTab({
   notify,
@@ -23,7 +25,9 @@ export default function ProvidersTab({
 }) {
   const [loading, setLoading] = useState(true);
   const [primary, setPrimary] = useState("openrouter");
-  const [keys, setKeys] = useState<Record<string, string>>({});
+  // Presence only (server-reported): whether a key is stored on the server.
+  // The key VALUES never reach this component.
+  const [configured, setConfigured] = useState<Record<string, boolean>>({});
   const [models, setModels] = useState<Record<string, string>>({});
   const [fallbacks, setFallbacks] = useState<ChainEntry[]>([]);
 
@@ -41,7 +45,7 @@ export default function ProvidersTab({
   const [testingAll, setTestingAll] = useState(false);
   const [testAllProgress, setTestAllProgress] = useState("");
 
-  const isConnected = (p: AiProvider) => Boolean(keys[p.id]);
+  const isConnected = (p: AiProvider) => Boolean(configured[p.id]);
   const effectiveModel = (p: AiProvider) => models[p.id] || p.model;
   const inChain = (p: AiProvider) => fallbacks.some((f) => f.provider === p.id);
 
@@ -69,47 +73,50 @@ export default function ProvidersTab({
     }
   }
 
+  // Server-side chain management: the server resolves stored provider keys
+  // itself — this client never sends or receives key material for the chain.
+  async function postAdminAction(action: string, payload: Record<string, unknown>, reason: string): Promise<boolean> {
+    try {
+      const res = await fetch("/api/admin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, ...payload, reason }),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
+
   useEffect(() => {
     let active = true;
     (async () => {
       try {
         const [finRes, admRes] = await Promise.all([fetch("/api/finance"), fetch("/api/admin")]);
-        if (finRes.ok && active) {
-          const data = await finRes.json();
-          const legacy: Record<string, string> = data.settings || {};
-          const sys: Record<string, string> = admRes.ok ? (await admRes.json()).systemSettings || {} : {};
-          // Platform settings (system_settings) win; legacy admin-row values are fallback.
+        if (admRes.ok && active) {
+          const adm = await admRes.json().catch(() => null);
+          const sys: Record<string, string> = adm?.systemSettings || {};
+          const legacy: Record<string, string> = finRes.ok ? (await finRes.json()).settings || {} : {};
+          // Platform settings (system_settings) win; legacy admin-row values
+          // are a non-secret fallback (provider/models). Secret values are
+          // redacted server-side for every role — this component only learns
+          // WHICH providers are configured (configuredProviders), never keys.
           const s: Record<string, string> = { ...legacy, ...sys };
           const p = s.ai_provider || "openrouter";
-          const k: Record<string, string> = {};
           const m: Record<string, string> = {};
           for (const prov of AI_PROVIDERS) {
-            k[prov.id] = s[`ai_key_${prov.id}`] || "";
             m[prov.id] = s[`ai_model_${prov.id}`] || "";
           }
-          if (s.ai_api_key && !k[p]) k[p] = s.ai_api_key;
           if (s.ai_model && !m[p]) m[p] = s.ai_model;
+          const conf: Record<string, boolean> = {};
+          for (const id of (adm?.configuredProviders || []) as string[]) conf[id] = true;
+          const chain = (adm?.fallbackChain || []) as ChainEntry[];
           if (active) {
             setPrimary(p);
-            setKeys(k);
+            setConfigured(conf);
             setModels(m);
-            if (s.ai_fallbacks) {
-              try {
-                const parsed = JSON.parse(s.ai_fallbacks) as ChainEntry[];
-                if (Array.isArray(parsed)) {
-                  setFallbacks(parsed.filter((f) => f && f.provider && f.baseUrl));
-                }
-              } catch {
-                // ignore malformed
-              }
-            }
-          }
-          // One-time migration of the legacy shared key into platform settings
-          // (audited system-setting writes; no prompt — system-initiated).
-          if (legacy.ai_api_key && !sys[`ai_key_${p}`]) {
-            void saveSystemSettings(
-              [[`ai_key_${p}`, legacy.ai_api_key]],
-              "ترحيل تلقائي: مفتاح قديم من إعدادات الأدمن إلى إعدادات المنصة"
+            setFallbacks(
+              Array.isArray(chain) ? chain.filter((f) => f && f.provider && f.baseUrl && f.model) : []
             );
           }
         }
@@ -130,12 +137,14 @@ export default function ProvidersTab({
       return;
     }
     setExpandedId(p.id);
-    setDraftKey(keys[p.id] || "");
+    setDraftKey(""); // never prefilled — stored keys stay on the server
     setDraftModel(effectiveModel(p));
     setImportedModels([]);
   }
 
   async function persistProvider(p: AiProvider, asPrimary: boolean) {
+    // A typed key exists only in this session's memory until saved; an empty
+    // field means "keep the key already stored on the server" (unchanged).
     const key = draftKey.trim();
     const model = draftModel.trim() || p.model;
     setSaving(true);
@@ -155,15 +164,24 @@ export default function ProvidersTab({
       if (!reason) return;
       const ok = await saveSystemSettings(pairs, reason);
       if (!ok) throw new Error("فشل حفظ إعدادات المزود");
-      setKeys((prev) => ({ ...prev, [p.id]: key || prev[p.id] || "" }));
+      if (key) {
+        setConfigured((prev) => ({ ...prev, [p.id]: true }));
+        setDraftKey(""); // clear from browser memory right after saving
+      }
       setModels((prev) => ({ ...prev, [p.id]: model }));
       if (asPrimary) setPrimary(p.id);
-      if (key && inChain(p)) {
-        const next = fallbacks.map((f) =>
-          f.provider === p.id ? { ...f, apiKey: key, model } : f
+      if (inChain(p)) {
+        // Server re-resolves the (possibly just-rotated) stored key itself.
+        const sok = await postAdminAction(
+          "ai_fallback_upsert",
+          { providerId: p.id, baseUrl: p.baseUrl, model },
+          reason
         );
-        setFallbacks(next);
-        await saveSystemSettings([["ai_fallbacks", JSON.stringify(next)]], reason);
+        if (sok) {
+          setFallbacks((prev) =>
+            prev.map((f) => (f.provider === p.id ? { ...f, baseUrl: p.baseUrl, model } : f))
+          );
+        }
       }
       notify(asPrimary ? `${p.label} بقى المزود الأساسي` : `تم حفظ إعدادات ${p.label}`);
     } catch (e) {
@@ -174,41 +192,48 @@ export default function ProvidersTab({
   }
 
   async function toggleChain(p: AiProvider, enable: boolean) {
-    const key = keys[p.id];
-    if (enable && !key) {
-      notify(`أدخل مفتاح ${p.label} أولاً (اضغط على البطاقة)`, "error");
+    if (enable && !isConnected(p)) {
+      notify(`احفظ مفتاح ${p.label} على السيرفر أولاً (اضغط على البطاقة)`, "error");
       return;
     }
-    const next = enable
-      ? [
-          ...fallbacks.filter((f) => f.provider !== p.id),
-          { provider: p.id, baseUrl: p.baseUrl, apiKey: key, model: effectiveModel(p) },
-        ]
-      : fallbacks.filter((f) => f.provider !== p.id);
     const reason = promptReason(enable ? `إضافة ${p.label} لسلسلة الاحتياط` : `إخراج ${p.label} من سلسلة الاحتياط`);
     if (!reason) return;
-    setFallbacks(next);
-    const ok = await saveSystemSettings([["ai_fallbacks", JSON.stringify(next)]], reason);
+    // The server builds the stored chain from its own keys — no key material
+    // travels to or from this browser for chain membership.
+    const ok = enable
+      ? await postAdminAction(
+          "ai_fallback_upsert",
+          { providerId: p.id, baseUrl: p.baseUrl, model: effectiveModel(p) },
+          reason
+        )
+      : await postAdminAction("ai_fallback_remove", { providerId: p.id }, reason);
     if (!ok) {
       notify("فشل حفظ السلسلة", "error");
       return;
     }
+    setFallbacks((prev) =>
+      enable
+        ? [...prev.filter((f) => f.provider !== p.id), { provider: p.id, baseUrl: p.baseUrl, model: effectiveModel(p) }]
+        : prev.filter((f) => f.provider !== p.id)
+    );
     notify(enable ? `${p.label} انضم لسلسلة الاحتياط` : `${p.label} خرج من السلسلة`);
   }
 
   async function importModels(p: AiProvider) {
     setImporting(true);
     try {
-      const key = draftKey.trim() || keys[p.id] || "";
-      const headers: Record<string, string> = {};
-      if (key) headers["Authorization"] = `Bearer ${key}`;
-      const res = await fetch(`${p.baseUrl.replace(/\/+$/, "")}/models`, { headers });
-      if (!res.ok) throw new Error("فشل الاتصال بالمزود — تأكد من المفتاح");
-      const json = await res.json();
-      const ids = (json.data || [])
-        .map((m: { id?: string }) => m.id)
-        .filter((id: unknown): id is string => typeof id === "string" && id.length > 0);
-      if (ids.length === 0) throw new Error("المزود لم يرجع أي موديلات");
+      // Server-side import: the stored key (or a just-typed one for this call)
+      // is used by /api/ai/models — never by this browser directly.
+      const res = await fetch("/api/ai/models", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider: p.id, apiKey: draftKey.trim() || undefined }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.ok) {
+        throw new Error(json?.message || "فشل استيراد الموديلات");
+      }
+      const ids = (json.models || []) as string[];
       setImportedModels(ids);
       notify(`تم استيراد ${ids.length} موديل من ${p.label}! اختر من الصندوق.`);
     } catch (e) {
@@ -219,18 +244,23 @@ export default function ProvidersTab({
   }
 
   async function testProvider(p: AiProvider): Promise<boolean> {
-    const key = draftKey.trim() || keys[p.id] || "";
-    const model = draftModel.trim() || effectiveModel(p);
-    if (!key) {
-      setTestResults((prev) => ({ ...prev, [p.id]: { ok: false, message: "أدخل المفتاح أولاً" } }));
+    const typedKey = draftKey.trim();
+    const model =
+      expandedId === p.id && draftModel.trim() ? draftModel.trim() : effectiveModel(p);
+    if (!typedKey && !isConnected(p)) {
+      setTestResults((prev) => ({
+        ...prev,
+        [p.id]: { ok: false, message: "احفظ مفتاحاً على السيرفر أولاً أو اكتبه هنا للاختبار" },
+      }));
       return false;
     }
     setTestingId(p.id);
     try {
+      // No typed key => the server resolves the stored platform key itself.
       const res = await fetch("/api/ai/test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ provider: p.id, baseUrl: p.baseUrl, apiKey: key, model }),
+        body: JSON.stringify({ provider: p.id, baseUrl: p.baseUrl, apiKey: typedKey || undefined, model }),
       });
       const json = await res.json();
       const ok = Boolean(json.ok);
@@ -409,7 +439,7 @@ export default function ProvidersTab({
               dir="ltr"
               value={draftKey}
               onChange={(e) => setDraftKey(e.target.value)}
-              placeholder={keys[p.id] ? `${p.placeholder} (محفوظ — اتركه كما هو للحفاظ عليه)` : p.placeholder}
+              placeholder={connected ? `${p.placeholder} (محفوظ على السيرفر — اتركه فارغاً للإبقاء أو اكتب مفتاحاً جديداً)` : p.placeholder}
               className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:border-indigo-500"
             />
             {importedModels.length > 0 ? (
