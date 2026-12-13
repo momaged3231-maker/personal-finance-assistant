@@ -83,6 +83,37 @@ schema guards) · `tsc` clean · build passes · lint at pre-existing baseline.
   mapping. Full identities were reported to the owner privately (not committed);
   explicit role assignment in prod remains a separately-approved operation.
 
+## Closure round (post-review blockers)
+
+- **F12 closed** (`1c0bbef`): active paid plans now require a valid **future**
+  expiry at both the API validator and inside the RPC; free/lifetime normalize
+  expiry to null, non-active statuses may omit it, and a grant duration
+  satisfies it via the caller-derived expiry. Verified live: active monthly
+  without expiry → 400, with future expiry → 200, fractional days → 400.
+- **F8 completed** (`c497a1a` + `63fc30c`): `isDeviceBlocked` is fail-closed
+  (DB error throws → request never passes unchecked); sessions carry a
+  device fingerprint issued at login/register (email + Google) and
+  `requireActiveUser` enforces presented-`x-device-id` binding plus the
+  blocklist (presented or stored device) on every protected request;
+  block/unblock run through atomic RPCs. **HTTP E2E on the staging stack: 6/6**
+  — blocked-device registration 403 with no account created; bound cookie
+  (`id:version:fingerprint`) issued; correct device 200 / wrong device 403 /
+  no-header 200 (stored-device fallback); newly blocked device denied next
+  request; blocked_devices table dropped → 500 fail-closed (never 200), and
+  403 again after restore.
+- **Seeded legacy admin neutralized (production, owner-directed)**: the
+  original seeded `is_admin` account (whose pre-P0 password was published in
+  git history) was rotated to a random unknown scrypt credential, de-admined,
+  blocked + suspended, and its `session_version` bumped (existing sessions
+  invalidated) — via a guarded update (`id + email + is_admin` predicates,
+  RETURNING-verified). Exactly **one** active super admin remains (verified
+  post-change). The other legacy admin's password was found stored in
+  plaintext (pre-scrypt legacy row); it upgrades to scrypt automatically on
+  its next successful login (lazy migration) — owner advised to log in once
+  and confirm. Explicit `platform_role` assignment for the remaining admin
+  in production remains a separately approved operation (column not yet
+  migrated in prod).
+
 ## Remaining (explicit)
 
 - **F1 production exposure**: fix proven on staging; applying the grants/view
