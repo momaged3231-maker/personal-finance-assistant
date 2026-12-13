@@ -471,6 +471,12 @@ BEGIN
     RAISE EXCEPTION 'PLATFORM_ACCESS_DENIED: subscription update requires super_admin/billing_admin';
   END IF;
   IF coalesce(trim(p_reason), '') = '' THEN RAISE EXCEPTION 'PLATFORM_ACCESS_DENIED: reason required'; END IF;
+  IF p_plan NOT IN ('free', 'monthly', 'semi-annual', 'annual', 'lifetime') THEN
+    RAISE EXCEPTION 'INVALID_SUBSCRIPTION_INPUT: invalid plan %', p_plan;
+  END IF;
+  IF p_status NOT IN ('active', 'pending', 'expired', 'suspended') THEN
+    RAISE EXCEPTION 'INVALID_SUBSCRIPTION_INPUT: invalid status %', p_status;
+  END IF;
   SELECT jsonb_build_object('plan', plan, 'status', status, 'expires_at', expires_at)
     INTO v_before FROM public.users WHERE id = p_target_user_id;
   IF v_before IS NULL THEN RAISE EXCEPTION 'PLATFORM_ACCESS_DENIED: target user not found'; END IF;

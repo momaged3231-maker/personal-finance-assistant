@@ -153,6 +153,49 @@ test("F11: shapeAdminPayload gates devices/visitors/settings/audit by role", asy
   assert.equal(ro.auditRecent.length, 1, "readonly may read audit");
 });
 
+test("F12: validateSubscriptionInput allowlists, integer days with max, expiry consistency", async () => {
+  const { validateSubscriptionInput, MAX_GRANT_DAYS } = await import("../lib/subscription");
+
+  // Happy paths
+  const monthly = validateSubscriptionInput({ plan: "monthly", status: "active", expiresAtIso: "2027-01-13T00:00:00.000Z" });
+  assert.equal(monthly.plan, "monthly");
+  assert.equal(monthly.expiresAtIso, "2027-01-13T00:00:00.000Z");
+  const free = validateSubscriptionInput({ plan: "free", status: "pending", expiresAtIso: "2027-01-13T00:00:00.000Z" });
+  assert.equal(free.expiresAtIso, null, "free never expires by date");
+  const lifetime = validateSubscriptionInput({ plan: "lifetime", status: "active", expiresAtIso: "2027-01-13" });
+  assert.equal(lifetime.expiresAtIso, null, "lifetime expiry is normalized away");
+  const grant = validateSubscriptionInput({ plan: "annual", status: "active", grantDays: 365 });
+  assert.equal(grant.grantDays, 365);
+  assert.equal(validateSubscriptionInput({ plan: "monthly", status: "active", grantDays: MAX_GRANT_DAYS }).grantDays, MAX_GRANT_DAYS);
+
+  // Invalid plan/status
+  assert.throws(() => validateSubscriptionInput({ plan: "enterprise", status: "active" }), RangeError);
+  assert.throws(() => validateSubscriptionInput({ plan: "monthly", status: "banned" }), RangeError);
+  assert.throws(() => validateSubscriptionInput({ plan: 42, status: "active" }), RangeError);
+  assert.throws(() => validateSubscriptionInput({ plan: "monthly", status: undefined }), RangeError);
+
+  // Fractional / non-positive / excessive durations
+  for (const bad of [1.5, 0, -10, MAX_GRANT_DAYS + 1, 999999, "abc", NaN]) {
+    assert.throws(
+      () => validateSubscriptionInput({ plan: "monthly", status: "active", grantDays: bad }),
+      RangeError,
+      String(bad)
+    );
+  }
+
+  // Invalid expiry dates
+  assert.throws(() => validateSubscriptionInput({ plan: "monthly", status: "active", expiresAtIso: "not-a-date" }), RangeError);
+  assert.throws(() => validateSubscriptionInput({ plan: "annual", status: "active", expiresAtIso: "2027-13-45" }), RangeError);
+});
+
+test("F12 regression: RPC and route both enforce subscription allowlists", () => {
+  const schema = readFileSync(join(root, "supabase_schema.sql"), "utf8");
+  assert.equal(schema.includes("INVALID_SUBSCRIPTION_INPUT: invalid plan"), true);
+  assert.equal(schema.includes("INVALID_SUBSCRIPTION_INPUT: invalid status"), true);
+  const route = readFileSync(join(root, "app/api/admin/route.ts"), "utf8");
+  assert.equal(route.includes("validateSubscriptionInput"), true);
+});
+
 test("regression: schema has platform_role, audit_log, atomic RPCs with execute revoked from PUBLIC", () => {
   const schema = readFileSync(join(root, "supabase_schema.sql"), "utf8");
   assert.equal(schema.includes("platform_role TEXT"), true);

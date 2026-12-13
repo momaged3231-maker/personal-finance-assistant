@@ -13,6 +13,64 @@
 
 export type SubscriptionPlan = "free" | "monthly" | "semi-annual" | "annual" | "lifetime";
 
+export const SUBSCRIPTION_PLANS: readonly SubscriptionPlan[] = ["free", "monthly", "semi-annual", "annual", "lifetime"];
+export type SubscriptionStatus = "active" | "pending" | "expired" | "suspended";
+export const SUBSCRIPTION_STATUSES: readonly SubscriptionStatus[] = ["active", "pending", "expired", "suspended"];
+/** Maximum duration (days) for a quick-grant subscription (~10 years). */
+export const MAX_GRANT_DAYS = 3650;
+
+export interface ValidatedSubscriptionInput {
+  plan: SubscriptionPlan;
+  status: SubscriptionStatus;
+  /** Normalized ISO expiry, or null (always null for free/lifetime). */
+  expiresAtIso: string | null;
+  grantDays?: number;
+}
+
+/**
+ * Strict subscription input validation (F12), shared by API routes.
+ * - plan/status must be in the explicit allowlists (DB CHECKs remain as backstop)
+ * - grantDays, when present, must be an integer in 1..MAX_GRANT_DAYS
+ * - expiresAt, when present, must parse as a valid date; it is normalized to
+ *   null for free/lifetime plans (those never expire by date — see
+ *   evaluateUserAccess), and to canonical ISO otherwise.
+ * Throws RangeError with an Arabic message on any violation.
+ */
+export function validateSubscriptionInput(args: {
+  plan: unknown;
+  status: unknown;
+  expiresAtIso?: unknown;
+  grantDays?: unknown;
+}): ValidatedSubscriptionInput {
+  if (typeof args.plan !== "string" || !(SUBSCRIPTION_PLANS as readonly string[]).includes(args.plan)) {
+    throw new RangeError(`خطة اشتراك غير صالحة: ${String(args.plan)}`);
+  }
+  if (typeof args.status !== "string" || !(SUBSCRIPTION_STATUSES as readonly string[]).includes(args.status)) {
+    throw new RangeError(`حالة اشتراك غير صالحة: ${String(args.status)}`);
+  }
+  const plan = args.plan as SubscriptionPlan;
+  const status = args.status as SubscriptionStatus;
+
+  let grantDays: number | undefined;
+  if (args.grantDays !== undefined && args.grantDays !== null && args.grantDays !== "") {
+    const n = Number(args.grantDays);
+    if (!Number.isInteger(n) || n < 1 || n > MAX_GRANT_DAYS) {
+      throw new RangeError(`مدة المنحة يجب أن تكون عدداً صحيحاً بين 1 و ${MAX_GRANT_DAYS} يوم`);
+    }
+    grantDays = n;
+  }
+
+  let expiresAtIso: string | null = null;
+  if (plan !== "free" && plan !== "lifetime") {
+    if (args.expiresAtIso !== undefined && args.expiresAtIso !== null && args.expiresAtIso !== "") {
+      const t = Date.parse(String(args.expiresAtIso));
+      if (!Number.isFinite(t)) throw new RangeError("تاريخ انتهاء الاشتراك غير صالح");
+      expiresAtIso = new Date(t).toISOString();
+    }
+  }
+  return { plan, status, expiresAtIso, grantDays };
+}
+
 export interface EntitlementUser {
   plan?: string | null;
   status?: string | null;

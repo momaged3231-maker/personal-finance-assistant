@@ -21,7 +21,7 @@ import {
   writeAuditLog,
 } from "@/lib/platform";
 import { hashPassword } from "@/lib/password";
-import type { PlatformAction } from "@/lib/subscription";
+import { validateSubscriptionInput, type PlatformAction } from "@/lib/subscription";
 
 /**
  * Platform administration API (Phase 3).
@@ -136,13 +136,18 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === "update_subscription") {
-      const { userId, plan, status, expiresAt } = body;
+      const { userId, expiresAt } = body;
+      const validated = validateSubscriptionInput({
+        plan: body.plan,
+        status: body.status,
+        expiresAtIso: expiresAt ?? null,
+      });
       await adminUpdateSubscription({
         actorId,
         targetUserId: Number(userId),
-        plan: String(plan),
-        status: String(status),
-        expiresAtIso: expiresAt ? String(expiresAt) : null,
+        plan: validated.plan,
+        status: validated.status,
+        expiresAtIso: validated.expiresAtIso,
         reason,
         ip,
       });
@@ -150,22 +155,23 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === "quick_grant_plan") {
-      const { userId, plan, days } = body;
-      const daysNum = Number(days);
-      if (!Number.isFinite(daysNum) || daysNum <= 0) {
-        return NextResponse.json({ error: "مدة الخطة غير صالحة" }, { status: 400 });
-      }
-      const expiresAt = new Date(Date.now() + daysNum * 24 * 60 * 60 * 1000).toISOString();
+      const { userId } = body;
+      const validated = validateSubscriptionInput({
+        plan: body.plan,
+        status: "active",
+        grantDays: body.days,
+      });
+      const expiresAt = new Date(Date.now() + validated.grantDays! * 24 * 60 * 60 * 1000).toISOString();
       await adminUpdateSubscription({
         actorId,
         targetUserId: Number(userId),
-        plan: String(plan),
+        plan: validated.plan,
         status: "active",
-        expiresAtIso: expiresAt,
+        expiresAtIso: validated.plan === "lifetime" || validated.plan === "free" ? null : expiresAt,
         reason,
         ip,
       });
-      return NextResponse.json({ success: true, expiresAt });
+      return NextResponse.json({ success: true, expiresAt: validated.plan === "lifetime" || validated.plan === "free" ? null : expiresAt });
     }
 
     if (action === "reset_password") {
@@ -277,6 +283,12 @@ export async function POST(req: NextRequest) {
     }
     if (error instanceof RangeError) {
       return NextResponse.json({ error: error.message }, { status: 400 });
+    }
+    if (error instanceof Error && error.message.includes("INVALID_SUBSCRIPTION_INPUT")) {
+      return NextResponse.json(
+        { error: error.message.replace(/.*INVALID_SUBSCRIPTION_INPUT:\s*/, "") },
+        { status: 400 }
+      );
     }
     console.error("Admin POST Error:", error);
     const msg = error instanceof Error ? error.message : "Error";
