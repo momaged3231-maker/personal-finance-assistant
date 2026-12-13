@@ -542,6 +542,12 @@ CREATE OR REPLACE FUNCTION public.admin_set_platform_role(
 ) RETURNS jsonb LANGUAGE plpgsql AS $$
 DECLARE v_role text; v_before jsonb; v_after jsonb; v_target_role text; v_super_count int;
 BEGIN
+  -- Serialize ALL platform-role changes in this transaction (Phase 3.1/F10):
+  -- the last-super-admin count check below must be re-read AFTER acquiring
+  -- the lock, otherwise two concurrent demotions can both observe count=2
+  -- and jointly leave zero super admins. Resolving the actor AFTER the lock
+  -- also re-validates the actor against any just-committed role change.
+  PERFORM pg_advisory_xact_lock(724001);
   v_role := public.platform_resolve_role(p_actor_id);
   IF v_role IS NULL OR v_role <> 'super_admin' THEN
     RAISE EXCEPTION 'PLATFORM_ACCESS_DENIED: role management requires super_admin';
