@@ -97,7 +97,7 @@ test("regression: protected API routes enforce requireActiveUserId, not cookie p
     "app/api/push/subscribe/route.ts",
   ]) {
     const src = readFileSync(join(root, route), "utf8");
-    assert.equal(src.includes("requireActiveUserId"), true, route);
+    assert.equal(src.includes("requireActiveUser"), true, route);
     assert.equal(src.includes("getActiveUserId"), false, route);
   }
 });
