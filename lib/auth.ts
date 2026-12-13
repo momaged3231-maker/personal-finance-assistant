@@ -55,6 +55,26 @@ export async function getBaseSession(): Promise<SessionCookiePayload | null> {
   return readCookiePayload("finance_user_id");
 }
 
+/** True when this device id is on the admin blocklist (Phase 3.1/F8). */
+export async function isDeviceBlocked(deviceId: string | null | undefined): Promise<boolean> {
+  if (!deviceId) return false;
+  const { data } = await requireSupabase()
+    .from("blocked_devices")
+    .select("device_id")
+    .eq("device_id", deviceId)
+    .maybeSingle();
+  return Boolean(data);
+}
+
+/** Persist the browser device id on the user row at login/register (best-effort). */
+export async function persistUserDeviceId(userId: number, deviceId: unknown): Promise<void> {
+  if (typeof deviceId !== "string" || !deviceId.trim()) return;
+  await requireSupabase()
+    .from("users")
+    .update({ device_id: deviceId.trim().slice(0, 128) })
+    .eq("id", userId);
+}
+
 /**
  * The active impersonation target (governed: `imp:<id>:<expiresAt>` payload,
  * already expiry-checked). Legacy bare impersonation cookies parse to null —
@@ -131,6 +151,9 @@ export async function requireActiveUser(): Promise<ActiveUserContext> {
   // Every protected request re-validates the session version server-side, so
   // logout / password change / block / admin reset kill stolen cookies too.
   if (!sessionVersionMatches(base.version, getSessionVersion(baseUser))) throw unauthorized();
+  // Device block enforcement (F8): a blocked device loses access immediately,
+  // even with an otherwise-valid session — checked on every protected request.
+  if (baseUser.device_id && (await isDeviceBlocked(baseUser.device_id))) throw forbidden();
 
   const baseRole = resolvePlatformRole(baseUser);
   const impersonating = Boolean(

@@ -3,6 +3,7 @@
 import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { Loader2, CheckCircle2, AlertCircle } from "lucide-react";
+import { getOrCreateDeviceId } from "@/lib/device";
 
 type Stage = "processing" | "error" | "done";
 
@@ -55,6 +56,7 @@ function GoogleCallbackInner() {
           body: JSON.stringify({
             accessToken,
             plan: url.searchParams.get("plan") || "monthly",
+            deviceId: getOrCreateDeviceId() ?? undefined,
           }),
         });
 

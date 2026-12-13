@@ -369,11 +369,13 @@ export default function AdminDashboardPage() {
 
   // Handle Unblock Device
   async function handleUnblockDevice(deviceId: string) {
+    const reason = promptReason("إلغاء حظر جهاز");
+    if (!reason) return;
     try {
       const res = await fetch("/api/admin", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "unblock_device", deviceId }),
+        body: JSON.stringify({ action: "unblock_device", deviceId, reason }),
       });
       if (res.ok) {
         notify("تم فك حظر الجهاز بنجاح");

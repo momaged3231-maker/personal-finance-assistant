@@ -614,6 +614,50 @@ GRANT EXECUTE ON FUNCTION public.admin_set_platform_role(bigint, bigint, text, t
 REVOKE ALL ON FUNCTION public.admin_update_system_setting(bigint, text, text, text, text, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.admin_update_system_setting(bigint, text, text, text, text, text) TO service_role;
 
+-- Atomic device block/unblock + audit (Phase 3.1 / F8): previously two
+-- separate calls (mutate, then audit) could leave a block without a record.
+CREATE OR REPLACE FUNCTION public.admin_block_device(
+  p_actor_id bigint, p_device_id text, p_ip text, p_reason text
+) RETURNS jsonb LANGUAGE plpgsql AS $$
+DECLARE v_role text;
+BEGIN
+  v_role := public.platform_resolve_role(p_actor_id);
+  IF v_role IS NULL OR v_role NOT IN ('super_admin', 'support_admin') THEN
+    RAISE EXCEPTION 'PLATFORM_ACCESS_DENIED: device block requires super_admin/support_admin';
+  END IF;
+  IF coalesce(trim(p_reason), '') = '' THEN RAISE EXCEPTION 'PLATFORM_ACCESS_DENIED: reason required'; END IF;
+  IF coalesce(trim(p_device_id), '') = '' THEN RAISE EXCEPTION 'PLATFORM_ACCESS_DENIED: device_id required'; END IF;
+  INSERT INTO public.blocked_devices (device_id, ip_address, reason)
+  VALUES (p_device_id, p_ip, p_reason)
+  ON CONFLICT (device_id) DO UPDATE SET reason = EXCLUDED.reason, ip_address = EXCLUDED.ip_address, blocked_at = now();
+  INSERT INTO public.audit_log (actor_user_id, actor_role, action, target_table, reason, after_data, ip_address)
+  VALUES (p_actor_id, v_role, 'block_device', 'blocked_devices', p_reason,
+    jsonb_build_object('device_id', p_device_id, 'ip_address', p_ip), p_ip);
+  RETURN jsonb_build_object('device_id', p_device_id, 'blocked', true);
+END $$;
+
+CREATE OR REPLACE FUNCTION public.admin_unblock_device(
+  p_actor_id bigint, p_device_id text, p_reason text, p_ip text
+) RETURNS jsonb LANGUAGE plpgsql AS $$
+DECLARE v_role text;
+BEGIN
+  v_role := public.platform_resolve_role(p_actor_id);
+  IF v_role IS NULL OR v_role NOT IN ('super_admin', 'support_admin') THEN
+    RAISE EXCEPTION 'PLATFORM_ACCESS_DENIED: device unblock requires super_admin/support_admin';
+  END IF;
+  IF coalesce(trim(p_reason), '') = '' THEN RAISE EXCEPTION 'PLATFORM_ACCESS_DENIED: reason required'; END IF;
+  DELETE FROM public.blocked_devices WHERE device_id = p_device_id;
+  INSERT INTO public.audit_log (actor_user_id, actor_role, action, target_table, reason, after_data, ip_address)
+  VALUES (p_actor_id, v_role, 'unblock_device', 'blocked_devices', p_reason,
+    jsonb_build_object('device_id', p_device_id), p_ip);
+  RETURN jsonb_build_object('device_id', p_device_id, 'blocked', false);
+END $$;
+
+REVOKE ALL ON FUNCTION public.admin_block_device(bigint, text, text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.admin_block_device(bigint, text, text, text) TO service_role;
+REVOKE ALL ON FUNCTION public.admin_unblock_device(bigint, text, text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.admin_unblock_device(bigint, text, text, text) TO service_role;
+
 -- =========================================================
 -- Final grant lockdown (Tenant Isolation Phase 2 / F1)
 -- Production drift showed anon/authenticated grants re-appearing (objects

@@ -56,6 +56,31 @@ test("F7: advanceRecurringBill requires userId and scopes update/select by user_
   assert.equal(bills.includes("advanceRecurringBill(bill, bill.user_id)"), true, "processDailyBills must pass the bill owner");
 });
 
+test("F8: device blocking is enforced in auth path and mutated atomically with audit", () => {
+  const auth = read("lib/auth.ts");
+  assert.equal(auth.includes("isDeviceBlocked"), true);
+  // Enforcement inside requireActiveUser (every protected request):
+  const reqIdx = auth.indexOf("export async function requireActiveUser()");
+  const body = auth.slice(reqIdx, reqIdx + 2200);
+  assert.equal(body.includes("isDeviceBlocked(baseUser.device_id)"), true, "requireActiveUser must consult blocked_devices");
+  // Login/register/google persist + check the presented device:
+  const authRoute = read("app/api/auth/route.ts");
+  assert.equal(authRoute.includes("isDeviceBlocked(loginDeviceId"), true);
+  assert.equal(authRoute.includes("persistUserDeviceId(user.id, loginDeviceId)"), true);
+  assert.equal(authRoute.includes("persistUserDeviceId(newUserId, deviceId)"), true);
+  const googleRoute = read("app/api/auth/google/route.ts");
+  assert.equal(googleRoute.includes("isDeviceBlocked(googleDeviceId)"), true);
+  // Atomic RPCs exist and are service-role only:
+  const schema = read("supabase_schema.sql");
+  assert.equal(schema.includes("FUNCTION public.admin_block_device"), true);
+  assert.equal(schema.includes("FUNCTION public.admin_unblock_device"), true);
+  assert.equal(schema.includes("GRANT EXECUTE ON FUNCTION public.admin_block_device"), true);
+  // Clients actually send the device id:
+  for (const rel of ["app/login/page.tsx", "app/signup/page.tsx", "app/google/callback/page.tsx"]) {
+    assert.equal(read(rel).includes("getOrCreateDeviceId()"), true, rel);
+  }
+});
+
 test("F4: updateGamEya reads paid_amount scoped by user_id (no cross-tenant read)", () => {
   const finance = read("lib/finance.ts");
   const idx = finance.indexOf("export async function updateGamEya");

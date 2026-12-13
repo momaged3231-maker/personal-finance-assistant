@@ -3,8 +3,6 @@ import { requirePlatformAccess } from "@/lib/auth";
 import {
   getAdminUsers,
   getBlockedDevices,
-  blockDevice,
-  unblockDevice,
   getLiveVisitors,
   recordLiveVisitor,
   getSystemSettings,
@@ -18,7 +16,8 @@ import {
   getAuditLog,
   PlatformAccessDeniedError,
   shapeAdminPayload,
-  writeAuditLog,
+  adminBlockDevice,
+  adminUnblockDevice,
 } from "@/lib/platform";
 import { hashPassword } from "@/lib/password";
 import { validateSubscriptionInput, type PlatformAction } from "@/lib/subscription";
@@ -240,32 +239,19 @@ export async function POST(req: NextRequest) {
 
     if (action === "block_device") {
       const { deviceId, ipAddress } = body;
-      await blockDevice({ deviceId, ipAddress, reason });
-      await writeAuditLog({
-        actorUserId: actorId,
-        actorRole,
-        action: "block_device",
-        targetTable: "blocked_devices",
-        targetId: null,
+      // Atomic (F8): device row + audit row in one DB transaction.
+      await adminBlockDevice({
+        actorId,
+        deviceId: String(deviceId),
+        ip: ipAddress ? String(ipAddress) : ip,
         reason,
-        afterData: { deviceId, ipAddress: ipAddress ?? null },
-        ip,
       });
       return NextResponse.json({ success: true });
     }
 
     if (action === "unblock_device") {
       const { deviceId } = body;
-      await unblockDevice(deviceId);
-      await writeAuditLog({
-        actorUserId: actorId,
-        actorRole,
-        action: "unblock_device",
-        targetTable: "blocked_devices",
-        reason,
-        afterData: { deviceId },
-        ip,
-      });
+      await adminUnblockDevice({ actorId, deviceId: String(deviceId), reason, ip });
       return NextResponse.json({ success: true });
     }
 

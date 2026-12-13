@@ -202,6 +202,34 @@ export function shapeAdminPayload(parts: AdminPayloadParts, role: PlatformRole) 
   };
 }
 
+export function adminBlockDevice(args: {
+  actorId: number;
+  deviceId: string;
+  ip?: string | null;
+  reason: string;
+}): Promise<unknown> {
+  return callAdminRpc("admin_block_device", {
+    p_actor_id: args.actorId,
+    p_device_id: args.deviceId,
+    p_ip: args.ip ?? null,
+    p_reason: args.reason,
+  });
+}
+
+export function adminUnblockDevice(args: {
+  actorId: number;
+  deviceId: string;
+  reason: string;
+  ip?: string | null;
+}): Promise<unknown> {
+  return callAdminRpc("admin_unblock_device", {
+    p_actor_id: args.actorId,
+    p_device_id: args.deviceId,
+    p_reason: args.reason,
+    p_ip: args.ip ?? null,
+  });
+}
+
 export async function getAuditLog(limit = 50): Promise<Array<Record<string, unknown>>> {
   const { data, error } = await requireSupabase()
     .from("audit_log")

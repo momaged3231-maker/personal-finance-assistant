@@ -7,6 +7,8 @@ import {
   bumpSessionVersion,
   getBaseSession,
   getImpersonationSession,
+  isDeviceBlocked,
+  persistUserDeviceId,
 } from "@/lib/auth";
 import { evaluatePlatformAccess, resolvePlatformRole } from "@/lib/subscription";
 import { writeAuditLog } from "@/lib/platform";
@@ -105,6 +107,14 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "تم حظر هذا الحساب من دخول النظام. يرجى التواصل مع الإدارة." }, { status: 403 });
       }
 
+      // Device-block enforcement (F8): both the presented device and the
+      // device previously recorded on the account are checked.
+      const loginDeviceId = typeof body.deviceId === "string" ? body.deviceId : undefined;
+      if (await isDeviceBlocked(loginDeviceId || user.device_id)) {
+        return NextResponse.json({ error: "هذا الجهاز محظور من الدخول إلى النظام. تواصل مع الإدارة." }, { status: 403 });
+      }
+      await persistUserDeviceId(user.id, loginDeviceId);
+
       // Set cookie (versioned: server re-checks the version on every request)
       cookieStore.set("finance_user_id", signValue(formatSessionCookieValue(user.id, getSessionVersion(user))), {
         path: "/",
@@ -125,7 +135,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "محاولات تسجيل كثيرة جداً. حاول بعد 10 دقائق." }, { status: 429 });
       }
 
-      const { name, email, password, phone, plan } = body;
+      const { name, email, password, phone, plan, deviceId } = body;
       if (!name || !email || !password) {
         return NextResponse.json({ error: "يرجى تعبئة جميع الحقول الإلزامية" }, { status: 400 });
       }
@@ -139,6 +149,9 @@ export async function POST(req: NextRequest) {
       const existing = await getUserByEmail(email);
       if (existing) {
         return NextResponse.json({ error: "هذا البريد الإلكتروني مسجل بالفعل. يرجى تسجيل الدخول." }, { status: 400 });
+      }
+      if (await isDeviceBlocked(typeof deviceId === "string" ? deviceId : undefined)) {
+        return NextResponse.json({ error: "هذا الجهاز محظور من إنشاء حسابات جديدة. تواصل مع الإدارة." }, { status: 403 });
       }
 
       const client = requireSupabase();
@@ -173,6 +186,7 @@ export async function POST(req: NextRequest) {
 
       // Initialize default accounts + categories for this new tenant
       await provisionNewTenant(client, newUserId);
+      await persistUserDeviceId(newUserId, deviceId);
 
       // Capture for marketing (source = email signup), converted immediately
       await upsertMarketingLead(client, {
