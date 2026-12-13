@@ -6,7 +6,9 @@ import {
   getLiveVisitors,
   recordLiveVisitor,
   getSystemSettings,
+  getSettings,
 } from "@/lib/finance";
+import { AI_PROVIDERS } from "@/lib/providers";
 import {
   adminResetPassword,
   adminSetBlocked,
@@ -18,6 +20,12 @@ import {
   shapeAdminPayload,
   adminBlockDevice,
   adminUnblockDevice,
+  redactSystemSettingsForClient,
+  resolveStoredProviderKey,
+  parseFallbackChainServer,
+  upsertFallbackEntry,
+  removeFallbackEntry,
+  sanitizeFallbackChainForClient,
 } from "@/lib/platform";
 import { hashPassword } from "@/lib/password";
 import { validateSubscriptionInput, type PlatformAction } from "@/lib/subscription";
@@ -39,22 +47,20 @@ const ACTION_PLATFORM: Record<string, PlatformAction> = {
   block_device: "device_block",
   unblock_device: "device_block",
   update_system_setting: "system_setting",
+  ai_fallback_upsert: "system_setting",
+  ai_fallback_remove: "system_setting",
   ping_live: "ping_live",
 };
 
-const SECRET_KEY_RE = /(key|secret|token|password)/i;
-
-function redactSettings(settings: Record<string, string>): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(settings)) {
-    out[k] = SECRET_KEY_RE.test(k) ? "[redacted]" : v;
-  }
-  return out;
+function envProviderKey(providerId: string): string {
+  if (providerId === "openrouter") return process.env.OPENROUTER_API_KEY || "";
+  if (providerId === "openai") return process.env.OPENAI_API_KEY || "";
+  return "";
 }
 
 export async function GET() {
   try {
-    const { role } = await requirePlatformAccess("admin_read");
+    const { role, userId: actorId } = await requirePlatformAccess("admin_read");
     const rawUsers = await getAdminUsers();
     // Never ship password hashes (or session internals) to the browser.
     const users = (rawUsers as Array<Record<string, unknown>>).map((u) => {
@@ -81,17 +87,31 @@ export async function GET() {
     const auditRecent =
       role === "super_admin" || role === "readonly_admin" ? await getAuditLog(50) : [];
 
+    // Server-only secrets (owner directive): provider keys NEVER leave the
+    // server — not even to the super admin's browser. Clients get redacted
+    // values plus presence metadata; all provider operations run server-side.
+    const rawSystemSettings = await getSystemSettings();
+    const { settings: safeSystemSettings, configuredSettingKeys } =
+      redactSystemSettingsForClient(rawSystemSettings);
+    let configuredProviders: string[] = [];
+    let fallbackChain: Array<{ provider: string; baseUrl: string; model: string }> = [];
+    if (role === "super_admin") {
+      const legacy = await getSettings(actorId).catch(() => ({} as Record<string, string>));
+      configuredProviders = AI_PROVIDERS.filter(
+        (p) => resolveStoredProviderKey(rawSystemSettings, p.id, legacy) || envProviderKey(p.id)
+      ).map((p) => p.id);
+      fallbackChain = sanitizeFallbackChainForClient(
+        parseFallbackChainServer(rawSystemSettings.ai_fallbacks || legacy.ai_fallbacks)
+      );
+    }
+
     // Role-specific DTOs (F11): least-privilege fields/sections per role.
-    // Secret-like platform values are additionally redacted for everyone.
     const shaped = shapeAdminPayload(
       {
         users,
         blockedDevices,
         liveVisitors,
-        // Super admins manage provider keys, so they receive full values;
-        // every other role gets {} from shaping anyway (redaction is the
-        // defense-in-depth net if shaping ever changes).
-        systemSettings: role === "super_admin" ? await getSystemSettings() : redactSettings(await getSystemSettings()),
+        systemSettings: safeSystemSettings,
         auditRecent,
       },
       role
@@ -99,6 +119,9 @@ export async function GET() {
     return NextResponse.json({
       ...shaped,
       myRole: role,
+      configuredSettingKeys: role === "super_admin" ? configuredSettingKeys : [],
+      configuredProviders,
+      fallbackChain,
       stats: {
         totalUsers: users.length,
         activeSubscriptions,
@@ -212,8 +235,60 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: true });
     }
 
+    // Fallback chain is built server-side from stored keys (owner directive:
+    // the browser never holds provider keys, so it cannot embed them either).
+    if (action === "ai_fallback_upsert" || action === "ai_fallback_remove") {
+      const providerId = String(body.providerId || "").trim();
+      if (!providerId) {
+        return NextResponse.json({ error: "providerId مطلوب" }, { status: 400 });
+      }
+      const sys = await getSystemSettings();
+      const chain = parseFallbackChainServer(sys.ai_fallbacks);
+      let next = chain;
+      if (action === "ai_fallback_upsert") {
+        const baseUrl = String(body.baseUrl || "").trim();
+        const model = String(body.model || "").trim();
+        if (!/^https?:\/\//i.test(baseUrl) || !model) {
+          return NextResponse.json(
+            { error: "رابط المزود والموديل مطلوبان لسلسلة الاحتياط" },
+            { status: 400 }
+          );
+        }
+        const legacy = await getSettings(actorId).catch(() => ({} as Record<string, string>));
+        const apiKey = resolveStoredProviderKey(sys, providerId, legacy) || envProviderKey(providerId);
+        if (!apiKey) {
+          return NextResponse.json(
+            { error: "لا يوجد مفتاح محفوظ على السيرفر لهذا المزود — احفظ مفتاحه أولاً" },
+            { status: 400 }
+          );
+        }
+        next = upsertFallbackEntry(chain, { provider: providerId, baseUrl, apiKey, model });
+      } else {
+        next = removeFallbackEntry(chain, providerId);
+      }
+      await adminUpdateSystemSetting({
+        actorId,
+        key: "ai_fallbacks",
+        value: JSON.stringify(next),
+        description: "ai_fallbacks",
+        reason,
+        ip,
+      });
+      return NextResponse.json({
+        success: true,
+        fallbackChain: sanitizeFallbackChainForClient(next),
+      });
+    }
+
     if (action === "update_system_setting") {
       const { key, value, description } = body;
+      // Never persist the redaction mask over a real server-side secret.
+      if (String(value) === "[redacted]") {
+        return NextResponse.json(
+          { error: "هذه قيمة سرية محفوظة على السيرفر — لا تُعرض ولا تُكتب من المتصفح" },
+          { status: 400 }
+        );
+      }
       await adminUpdateSystemSetting({
         actorId,
         key: String(key),

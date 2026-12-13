@@ -52,7 +52,7 @@ export default function SettingsPage() {
   const [aiTone, setAiTone] = useState("egyptian");
   const [aiProvider, setAiProvider] = useState<string>("openrouter");
   const [fallbacks, setFallbacks] = useState<
-    Array<{ provider: string; baseUrl: string; apiKey: string; model: string }>
+    Array<{ provider: string; baseUrl: string; apiKey?: string; model: string }>
   >([]);
 
   // Assistant persona (admin-wide): name + custom instructions
@@ -116,7 +116,7 @@ export default function SettingsPage() {
         const parsed = JSON.parse(s.ai_fallbacks) as Array<{
           provider: string;
           baseUrl: string;
-          apiKey: string;
+          apiKey?: string; // server-sanitized: key material never reaches the browser
           model: string;
         }>;
         if (Array.isArray(parsed)) setFallbacks(parsed.filter((f) => f && f.provider && f.baseUrl));
@@ -232,7 +232,7 @@ export default function SettingsPage() {
               const parsed = JSON.parse(s.ai_fallbacks) as Array<{
                 provider: string;
                 baseUrl: string;
-                apiKey: string;
+                apiKey?: string; // server-sanitized: key material never reaches the browser
                 model: string;
               }>;
               if (Array.isArray(parsed)) setFallbacks(parsed.filter((f) => f && f.provider && f.baseUrl));

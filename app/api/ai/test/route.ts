@@ -1,11 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requirePlatformAccess } from "@/lib/auth";
+import { getSettings, getSystemSettings } from "@/lib/finance";
+import { resolveStoredProviderKey } from "@/lib/platform";
+import { AI_PROVIDERS } from "@/lib/providers";
 
 export async function POST(req: NextRequest) {
   try {
-    // Provider testing uses caller-supplied keys — super admin only.
+    // Provider testing runs server-side (stored keys never reach the
+    // browser) — super admin only.
+    let actorId: number;
     try {
-      await requirePlatformAccess("system_setting");
+      ({ userId: actorId } = await requirePlatformAccess("system_setting"));
     } catch (e) {
       if (e instanceof Response) return e;
       throw e;
@@ -14,20 +19,45 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const { baseUrl, apiKey, model, provider } = body;
 
-    if (!apiKey || !apiKey.trim() || !model || !model.trim()) {
+    if (!model || !String(model).trim()) {
       return NextResponse.json(
-        { ok: false, message: "أدخل مفتاح API والموديل أولاً لاختبارهما" },
+        { ok: false, message: "أدخل اسم الموديل أولاً لاختباره" },
         { status: 400 }
       );
     }
 
-    const base = (baseUrl || "https://openrouter.ai/api/v1").trim().replace(/\/+$/, "");
+    // Keys live on the server (owner directive): a typed key is used for
+    // this one call only; otherwise the stored platform key is resolved
+    // server-side — the browser never needs to hold it.
+    const providerId = String(provider || "").trim();
+    let effectiveKey = apiKey && String(apiKey).trim() ? String(apiKey).trim() : "";
+    if (!effectiveKey && providerId) {
+      const sys = await getSystemSettings().catch(() => ({} as Record<string, string>));
+      const legacy = await getSettings(actorId).catch(() => ({} as Record<string, string>));
+      effectiveKey =
+        resolveStoredProviderKey(sys, providerId, legacy) ||
+        (providerId === "openrouter" ? process.env.OPENROUTER_API_KEY || "" : "") ||
+        (providerId === "openai" ? process.env.OPENAI_API_KEY || "" : "");
+    }
+    if (!effectiveKey) {
+      return NextResponse.json(
+        {
+          ok: false,
+          message:
+            "لا يوجد مفتاح لهذا المزود — اكتبه هنا للاختبار لمرة واحدة أو احفظه على السيرفر أولاً من تبويب المزودين",
+        },
+        { status: 400 }
+      );
+    }
+
+    const catalogBase = AI_PROVIDERS.find((p) => p.id === providerId)?.baseUrl;
+    const base = (baseUrl || catalogBase || "https://openrouter.ai/api/v1").trim().replace(/\/+$/, "");
 
     // Try the real chat completion with a tiny prompt
     const res = await fetch(`${base}/chat/completions`, {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${apiKey.trim()}`,
+        Authorization: `Bearer ${effectiveKey}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({

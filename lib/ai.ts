@@ -115,10 +115,18 @@ export async function getProviderChain(userId: number): Promise<Array<AiProvider
     if (raw) {
       const parsed = JSON.parse(raw) as FallbackProvider[];
       for (const fb of Array.isArray(parsed) ? parsed : []) {
-        if (fb && fb.apiKey && fb.baseUrl && fb.model) {
-          if (chain.some((c) => c.apiKey === fb.apiKey && c.model === fb.model)) continue;
-          chain.push({ provider: fb.provider, apiKey: fb.apiKey, baseURL: fb.baseUrl, model: fb.model });
-        }
+        if (!fb || !fb.provider || !fb.baseUrl || !fb.model) continue;
+        // Keys live on the server: prefer the stored platform key for this
+        // provider; fall back to any key embedded in legacy chain entries.
+        const fbKey =
+          sys[`ai_key_${fb.provider}`] ||
+          (sys.ai_provider === fb.provider ? sys.ai_api_key || "" : "") ||
+          fb.apiKey ||
+          settings[`ai_key_${fb.provider}`] ||
+          (settings.ai_provider === fb.provider ? settings.ai_api_key || "" : "");
+        if (!fbKey) continue;
+        if (chain.some((c) => c.apiKey === fbKey && c.model === fb.model)) continue;
+        chain.push({ provider: fb.provider, apiKey: fbKey, baseURL: fb.baseUrl, model: fb.model });
       }
     }
   } catch {
