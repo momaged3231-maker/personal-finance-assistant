@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireActiveUserId } from "@/lib/auth";
+import { requireActiveUser } from "@/lib/auth";
 import { isRateLimited } from "@/lib/rate-limit";
+import { isPlatformAiConfigKey, isSecretAiSettingKey, stripAiSettings } from "@/lib/platform";
+import { resolvePlatformRole } from "@/lib/subscription";
 import {
   getAccounts,
   getDailySummary,
@@ -86,8 +88,11 @@ function paidAmountPiastres(body: Record<string, unknown>): number {
 export async function GET(req: NextRequest) {
   try {
     let userId: number;
+    let actorUser: Awaited<ReturnType<typeof requireActiveUser>>["user"];
     try {
-      userId = await requireActiveUserId();
+      const ctx = await requireActiveUser();
+      userId = ctx.userId;
+      actorUser = ctx.user;
     } catch (e) {
       if (e instanceof Response) return e;
       throw e;
@@ -160,7 +165,9 @@ export async function GET(req: NextRequest) {
     const todaySummary = await getDailySummary(undefined, userId);
     const recentTransactions = await getRecentTransactions(15, userId);
     const categories = await getCategories(undefined, userId);
-    const settings = await getSettings(userId);
+    const settings = stripAiSettings(await getSettings(userId), {
+      superAdmin: resolvePlatformRole(actorUser) === "super_admin",
+    });
     const totalBalance = accounts.reduce((acc, a) => acc + a.balance, 0);
 
     return NextResponse.json({
@@ -181,8 +188,11 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     let userId: number;
+    let actorUser: Awaited<ReturnType<typeof requireActiveUser>>["user"];
     try {
-      userId = await requireActiveUserId();
+      const ctx = await requireActiveUser();
+      userId = ctx.userId;
+      actorUser = ctx.user;
     } catch (e) {
       if (e instanceof Response) return e;
       throw e;
@@ -276,6 +286,19 @@ export async function POST(req: NextRequest) {
 
     if (action === "update_setting") {
       const { key, value } = body;
+      // Platform AI configuration belongs to the super admin only (owner
+      // directive): secret provider keys can NEVER be written through this
+      // generic endpoint (audited system-settings RPC instead), and other
+      // AI/persona keys only by the super admin (legacy-row fallback path).
+      if (isPlatformAiConfigKey(String(key))) {
+        const isSuper = resolvePlatformRole(actorUser) === "super_admin";
+        if (isSecretAiSettingKey(String(key)) || !isSuper) {
+          return NextResponse.json(
+            { error: "إعدادات الذكاء الاصطناعي والمزودين تُدار من لوحة المنصة (السوبر أدمن) فقط" },
+            { status: 403 }
+          );
+        }
+      }
       await updateSetting(key, String(value), userId);
       return NextResponse.json({ success: true });
     }

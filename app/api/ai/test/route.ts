@@ -1,10 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import { isCurrentUserAdmin } from "@/lib/auth";
+import { requirePlatformAccess } from "@/lib/auth";
 
 export async function POST(req: NextRequest) {
   try {
-    if (!(await isCurrentUserAdmin())) {
-      return NextResponse.json({ error: "غير مصرح باختبار الموفرات" }, { status: 403 });
+    // Provider testing uses caller-supplied keys — super admin only.
+    try {
+      await requirePlatformAccess("system_setting");
+    } catch (e) {
+      if (e instanceof Response) return e;
+      throw e;
     }
 
     const body = await req.json();
