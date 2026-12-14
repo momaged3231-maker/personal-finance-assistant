@@ -43,6 +43,8 @@ export default function SettingsPage() {
   const [salary, setSalary] = useState("12000");
   const [shopCut, setShopCut] = useState("10");
   const [userCut, setUserCut] = useState("50");
+  const [commissionEnabled, setCommissionEnabled] = useState(true);
+  const [commissionMode, setCommissionMode] = useState<"net_after_shop" | "direct_percent">("net_after_shop");
   const [currency, setCurrency] = useState("ج.م");
 
   // Per-user memory notes (what the assistant knows about THIS user)
@@ -82,6 +84,12 @@ export default function SettingsPage() {
     if (s.monthly_salary) setSalary(s.monthly_salary);
     if (s.maintenance_shop_cut) setShopCut(s.maintenance_shop_cut);
     if (s.maintenance_user_cut) setUserCut(s.maintenance_user_cut);
+    if (s.commission_enabled !== undefined) {
+      setCommissionEnabled(!["0", "false", "no", "off"].includes(String(s.commission_enabled).toLowerCase()));
+    }
+    if (s.commission_mode === "direct_percent" || s.commission_mode === "net_after_shop") {
+      setCommissionMode(s.commission_mode);
+    }
     if (s.currency_symbol) setCurrency(s.currency_symbol);
     if (s.assistant_memory !== undefined) setMemoryNotes(s.assistant_memory);
   }
@@ -160,8 +168,8 @@ export default function SettingsPage() {
     setTimeout(() => setMessage(null), 3500);
   }
 
-  // Save setting key/value
-  async function handleSaveSetting(key: string, value: string, successMsg?: string) {
+  // Save setting key/value (per-tenant settings row)
+  async function handleSaveSetting(key: string, value: string, successMsg?: string): Promise<boolean> {
     try {
       const res = await fetch("/api/finance", {
         method: "POST",
@@ -170,10 +178,24 @@ export default function SettingsPage() {
       });
       if (res.ok) {
         notify(successMsg || "تم حفظ الإعداد بنجاح!");
+        return true;
       }
+      notify("حدث خطأ أثناء الحفظ", "error");
     } catch {
       notify("حدث خطأ أثناء الحفظ", "error");
     }
+    return false;
+  }
+
+  async function handleToggleCommission(next: boolean) {
+    const previous = commissionEnabled;
+    setCommissionEnabled(next); // optimistic UI
+    const ok = await handleSaveSetting(
+      "commission_enabled",
+      next ? "1" : "0",
+      next ? "تم تشغيل قواعد العمولة" : "تم إيقاف العمولة والنسب التلقائية — الدخول يُسجل كما أدخلته"
+    );
+    if (!ok) setCommissionEnabled(previous);
   }
 
   // Save personal info (name / phone)
@@ -456,11 +478,56 @@ export default function SettingsPage() {
               <Calculator className="w-4 h-4 text-emerald-400" />
               قواعد حساب العمولة والنسب التلقائية
             </h3>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={commissionEnabled}
+              onClick={() => handleToggleCommission(!commissionEnabled)}
+              className={`w-full flex items-center justify-between gap-3 p-3 rounded-xl border min-h-[44px] transition-all cursor-pointer ${
+                commissionEnabled
+                  ? "bg-emerald-500/10 border-emerald-500/40"
+                  : "bg-slate-800/50 border-slate-700"
+              }`}
+            >
+              <span className="flex flex-col items-start gap-0.5">
+                <span className="text-xs font-bold text-white">تفعيل العمولة والنسب التلقائية</span>
+                <span className="text-[10px] text-slate-400">
+                  {commissionEnabled ? "شغّالة — الحاسبة بتحسب نصيبك تلقائياً" : "مقفولة — المبلغ بيتسجل كما أدخلته"}
+                </span>
+              </span>
+              <span
+                className={`relative w-11 h-6 rounded-full shrink-0 transition-colors ${
+                  commissionEnabled ? "bg-emerald-500" : "bg-slate-600"
+                }`}
+              >
+                <span
+                  className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all ${
+                    commissionEnabled ? "right-0.5" : "right-[22px]"
+                  }`}
+                />
+              </span>
+            </button>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1">طريقة الحساب</label>
+              <select
+                value={commissionMode}
+                onChange={(e) => setCommissionMode(e.target.value as "net_after_shop" | "direct_percent")}
+                disabled={!commissionEnabled}
+                className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:border-emerald-500 disabled:opacity-50"
+              >
+                <option value="net_after_shop">(الإجمالي − خصم المكان) × نصيبك</option>
+                <option value="direct_percent">نسبة مباشرة من الإجمالي (بدون خصم مكان)</option>
+              </select>
+            </div>
+
             <p className="text-xs text-slate-400">
-              القاعدة المعتمدة: (المبلغ الإجمالي − نسبة خصم المكان / المحل / الشريك) × نسبة نصيبك المستحق
+              {commissionMode === "direct_percent"
+                ? "القاعدة المختارة: إجمالي المبلغ × نسبة نصيبك المستحق."
+                : "القاعدة المعتمدة: (المبلغ الإجمالي − نسبة خصم المكان / المحل / الشريك) × نسبة نصيبك المستحق"}
             </p>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className={`grid grid-cols-1 sm:grid-cols-2 gap-4 ${commissionEnabled ? "" : "opacity-50 pointer-events-none"}`}>
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1">
                   نسبة خصم المكان / المحل / الشريك (%)
@@ -497,11 +564,14 @@ export default function SettingsPage() {
             </div>
 
             <button
-              onClick={() => {
-                handleSaveSetting("maintenance_shop_cut", shopCut);
-                handleSaveSetting("maintenance_user_cut", userCut, "تم حفظ قواعد ونسب العمولة الجديدة");
+              type="button"
+              disabled={!commissionEnabled}
+              onClick={async () => {
+                await handleSaveSetting("maintenance_shop_cut", shopCut);
+                await handleSaveSetting("commission_mode", commissionMode);
+                await handleSaveSetting("maintenance_user_cut", userCut, "تم حفظ قواعد ونسب العمولة الجديدة");
               }}
-              className="py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-md shadow-emerald-600/20 transition-all cursor-pointer"
+              className="py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs shadow-md shadow-emerald-600/20 transition-all cursor-pointer min-h-[44px]"
             >
               حفظ وتطبيق قواعد العمولة الجديدة
             </button>

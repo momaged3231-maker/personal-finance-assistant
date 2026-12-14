@@ -83,6 +83,78 @@ export function resolveCommissionPercents(
   };
 }
 
+export type CommissionMode = "net_after_shop" | "direct_percent";
+
+/** Per-tenant commission rule — each customer configures their own. */
+export interface CommissionRule {
+  enabled: boolean;
+  mode: CommissionMode;
+  shopCut: number;
+  userCut: number;
+}
+
+function parseFlag(raw: string | undefined, fallback: boolean): boolean {
+  if (raw == null || String(raw).trim() === "") return fallback;
+  const v = String(raw).trim().toLowerCase();
+  if (["1", "true", "yes", "on"].includes(v)) return true;
+  if (["0", "false", "no", "off"].includes(v)) return false;
+  return fallback;
+}
+
+/**
+ * Resolve the customer's own commission rule from their `settings` row.
+ * `commission_enabled` is the owner-controlled off switch (default ON for
+ * backward compatibility); `commission_mode` selects the formula:
+ * - net_after_shop (historical): (gross - shop%) × user%
+ * - direct_percent: gross × user% (no shop deduction)
+ */
+export function resolveCommissionRule(
+  settings: Record<string, string | undefined>
+): CommissionRule {
+  const base = resolveCommissionPercents(settings);
+  return {
+    enabled: parseFlag(settings.commission_enabled, true),
+    mode: settings.commission_mode === "direct_percent" ? "direct_percent" : "net_after_shop",
+    shopCut: base.shopCut,
+    userCut: base.userCut,
+  };
+}
+
+/** Apply a resolved rule to a gross EGP amount. */
+export function applyCommissionRule(rule: CommissionRule, grossAmount: number) {
+  if (rule.mode === "direct_percent") {
+    const userCommission = grossAmount * (rule.userCut / 100);
+    return {
+      deductionAmount: 0,
+      netAmount: grossAmount,
+      userCommission: Math.round(userCommission * 100) / 100,
+    };
+  }
+  const base = resolveCommissionPercents({
+    maintenance_shop_cut: String(rule.shopCut),
+    maintenance_user_cut: String(rule.userCut),
+  });
+  const { deductionAmount, netAmount, userCommission } = calculateCommissionLike(
+    grossAmount,
+    base.shopCut,
+    base.userCut
+  );
+  return { deductionAmount, netAmount, userCommission };
+}
+
+// Local mirror of lib/types.calculateCommission (money.ts must stay
+// dependency-free of React-facing modules); identical rounding contract.
+function calculateCommissionLike(gross: number, shopCut: number, userCut: number) {
+  const shopDeduction = gross * (shopCut / 100);
+  const net = gross - shopDeduction;
+  const userCommission = net * (userCut / 100);
+  return {
+    deductionAmount: Math.round(shopDeduction * 100) / 100,
+    netAmount: Math.round(net * 100) / 100,
+    userCommission: Math.round(userCommission * 100) / 100,
+  };
+}
+
 export interface ResolvePiastresOptions {
   /** Explicit EGP field, e.g. "amountEgp". Takes precedence over legacyField. */
   egpField?: string;
