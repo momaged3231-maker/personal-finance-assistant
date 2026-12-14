@@ -796,6 +796,24 @@ body a[class*="bg-sky-"] {
 body [class*="text-rose-300"],
 body [class*="text-rose-400"] { color: var(--sahby-danger) !important; }
 
+/* Chat bubbles: user = deep-green fill with ivory ink (the generic
+   text-white remap must not darken labels on saturated fills). */
+body .bubble-user {
+  background-color: var(--sahby-green) !important;
+  color: #FFFDF8 !important;
+  border-color: var(--sahby-green) !important;
+}
+body .bubble-assistant {
+  background-color: var(--sahby-surface) !important;
+  color: var(--sahby-ink) !important;
+  border-color: var(--sahby-line) !important;
+}
+
+/* Warm scrollbars — no neon dark rails on cream surfaces. */
+::-webkit-scrollbar-track { background: var(--sahby-paper) !important; }
+::-webkit-scrollbar-thumb { background: #CDBE9E !important; }
+::-webkit-scrollbar-thumb:hover { background: var(--sahby-gold) !important; }
+
 /* Signature line + ambient light: green → gold → green. */
 .top-accent { background: linear-gradient(90deg, var(--sahby-green), var(--sahby-gold), var(--sahby-green)) !important; }
 ::selection { background: var(--sahby-gold-soft) !important; color: var(--sahby-ink) !important; }
