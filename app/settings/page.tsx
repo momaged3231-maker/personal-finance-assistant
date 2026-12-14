@@ -20,6 +20,8 @@ import { formatEgp, Account } from "@/lib/types";
 import FinancialGoalCard from "@/components/FinancialGoalCard";
 import GoogleAuthButton, { GoogleIcon } from "@/components/GoogleAuthButton";
 import PushToggle from "@/components/PushToggle";
+import Button from "@/components/ui/Button";
+import Input from "@/components/ui/Input";
 // NOTE: AI provider/persona/knowledge configuration lives in /super-admin
 // only (owner directive) — customers get a finance product, not platform
 // machinery. Their own assistant-memory notes stay in the Personal tab.
@@ -410,22 +412,24 @@ export default function SettingsPage() {
                 المرتب الشهري الافتراضي
               </label>
               <div className="relative">
-                <input
+                <Input
                   type="number"
                   value={salary}
                   onChange={(e) => setSalary(e.target.value)}
-                  className="w-full text-xl font-bold px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-white focus:outline-none focus:border-emerald-500"
+                  className="text-xl font-bold"
                 />
                 <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs text-slate-400">
                   ج.م / شهر
                 </span>
               </div>
-              <button
+              <Button
+                variant="secondary"
+                size="sm"
+                className="w-full"
                 onClick={() => handleSaveSetting("monthly_salary", salary, "تم تحديث المرتب الافتراضي")}
-                className="w-full py-2 rounded-xl bg-emerald-600/20 border border-emerald-500/30 text-emerald-400 text-xs font-bold hover:bg-emerald-600/30 transition-all cursor-pointer"
               >
                 تحديث قيمة المرتب
-              </button>
+              </Button>
             </div>
 
             {/* Currency Symbol */}
@@ -433,18 +437,20 @@ export default function SettingsPage() {
               <label className="block text-xs font-bold text-slate-300">
                 رمز العملة المعروض
               </label>
-              <input
+              <Input
                 type="text"
                 value={currency}
                 onChange={(e) => setCurrency(e.target.value)}
-                className="w-full text-xl font-bold px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-white focus:outline-none focus:border-emerald-500"
+                className="text-xl font-bold"
               />
-              <button
+              <Button
+                variant="secondary"
+                size="sm"
+                className="w-full"
                 onClick={() => handleSaveSetting("currency_symbol", currency, "تم تحديث رمز العملة")}
-                className="w-full py-2 rounded-xl bg-emerald-600/20 border border-emerald-500/30 text-emerald-400 text-xs font-bold hover:bg-emerald-600/30 transition-all cursor-pointer"
               >
                 حفظ رمز العملة
-              </button>
+              </Button>
             </div>
           </div>
 

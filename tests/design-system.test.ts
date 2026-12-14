@@ -38,7 +38,7 @@ test("design system: warm editorial tokens + bento utilities are defined", () =>
 
 test("design system: dashboard uses the bento hero + grid; layout uses paper theme color", () => {
   const dashboard = readFileSync(join(root, "app/_home/dashboard.tsx"), "utf8");
-  assert.equal(dashboard.includes("bento-card bento-hero"), true);
+  assert.equal(dashboard.includes('<Card as="header" className="bento-hero'), true, "hero is the ui Card");
   assert.equal(dashboard.includes("editorial-kicker"), true);
   assert.equal(dashboard.includes("editorial-title"), true);
   assert.equal(dashboard.includes("gold-rule"), true);
@@ -89,9 +89,66 @@ test("responsive: smart-parser and assistant teaser stretch on mobile (no vertic
   assert.equal(css.includes(".glass-panel"), true);
 });
 
+test("phase 1: three-layer tokens, ui primitives, lint gate, route skeletons, cache wiring", () => {
+  const css = readFileSync(join(root, "app/globals.css"), "utf8");
+  for (const token of [
+    "--sahby-green-700",
+    "--color-surface",
+    "--color-brand",
+    "--btn-primary-bg",
+    "--card-bg",
+    "--input-bg",
+  ]) {
+    assert.equal(css.includes(token), true, token);
+  }
+  const tokens = JSON.parse(readFileSync(join(root, "design-system/sahby/tokens.json"), "utf8")) as {
+    sahby?: { color?: unknown; semantic?: unknown; component?: unknown };
+  };
+  assert.equal(Boolean(tokens.sahby?.color), true, "DTCG primitive layer");
+  assert.equal(Boolean(tokens.sahby?.semantic), true, "DTCG semantic layer");
+  assert.equal(Boolean(tokens.sahby?.component), true, "DTCG component layer");
+
+  for (const rel of [
+    "components/ui/Button.tsx",
+    "components/ui/Card.tsx",
+    "components/ui/Input.tsx",
+    "components/ui/Select.tsx",
+    "components/ui/Badge.tsx",
+    "components/RouteSkeleton.tsx",
+    "scripts/check-token-bypass.mjs",
+  ]) {
+    assert.equal(existsSync(join(root, rel)), true, rel);
+  }
+  const button = readFileSync(join(root, "components/ui/Button.tsx"), "utf8");
+  assert.equal(button.includes("focus-visible:ring-2"), true, "visible focus spec");
+  assert.equal(button.includes("min-h-[44px]"), true, "44px touch target spec");
+
+  for (const rel of [
+    "app/day/loading.tsx",
+    "app/debts/loading.tsx",
+    "app/goals/loading.tsx",
+    "app/bills/loading.tsx",
+    "app/analytics/loading.tsx",
+    "app/settings/loading.tsx",
+    "app/assistant/loading.tsx",
+    "app/super-admin/loading.tsx",
+  ]) {
+    assert.equal(existsSync(join(root, rel)), true, rel + " instant skeleton");
+  }
+
+  const debts = readFileSync(join(root, "app/debts/page.tsx"), "utf8");
+  assert.equal(debts.includes('getCached<DebtsPayload>("debts-view"'), true);
+  const goals = readFileSync(join(root, "app/goals/page.tsx"), "utf8");
+  assert.equal(goals.includes('getCached<{ goals?: SavingsGoalItem[] }>("goals-view"'), true);
+  const analytics = readFileSync(join(root, "app/analytics/page.tsx"), "utf8");
+  assert.equal(analytics.includes('getCached<AnalyticsData>("analytics-view"'), true);
+  const bills = readFileSync(join(root, "components/dashboard/BillsManager.tsx"), "utf8");
+  assert.equal((bills.match(/bills-view/g) || []).length >= 4, true);
+});
+
 test("design system: super-admin stats use bento cards; landing uses warm palette", () => {
   const superAdmin = readFileSync(join(root, "app/super-admin/page.tsx"), "utf8");
-  assert.equal((superAdmin.match(/bento-card/g) || []).length >= 3, true, "stats grid + two summary panels");
+  assert.equal((superAdmin.match(/<Card[ >]/g) || []).length >= 3, true, "stats grid + two summary panels via ui Card");
   const css = readFileSync(join(root, "app/globals.css"), "utf8");
   for (const sel of [".lp-bg", ".lp-card", ".lp-title", ".lp-btn-primary", ".lp-bubble-user"]) {
     assert.equal(css.includes(sel), true, sel);

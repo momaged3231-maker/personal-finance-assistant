@@ -231,7 +231,7 @@ export default function Navbar() {
           <>
             {/* Desktop Navigation */}
             <div className="hidden lg:flex items-center gap-2">
-              <nav className="flex items-center gap-1 bg-[#0F1424]/90 p-1.5 rounded-2xl border border-slate-800/80 backdrop-blur-md">
+              <nav className="flex items-center gap-1 bg-(--sahby-ink-900)/90 p-1.5 rounded-2xl border border-slate-800/80 backdrop-blur-md">
                 {links.map((item) => {
                   const Icon = item.icon;
                   const isActive = pathname === item.href;

@@ -12,6 +12,8 @@ import IncomeModal from "@/components/transactions/IncomeModal";
 import TransferModal from "@/components/transactions/TransferModal";
 import SmartParserModal from "@/components/dashboard/SmartParserModal";
 import { getCached, setCached } from "@/lib/client-cache";
+import Button from "@/components/ui/Button";
+import Card from "@/components/ui/Card";
 import {
   Loader2,
   Share2,
@@ -120,7 +122,7 @@ export default function DashboardPage() {
   return (
     <div className="space-y-5 animate-in fade-in duration-100">
       {/* Editorial hero — Warm Arabic Editorial × Bento */}
-      <header className="bento-card bento-hero flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <Card as="header" className="bento-hero flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <span className="editorial-kicker">صحبي · متابعتك المالية</span>
           <h1 className="editorial-title mt-2 text-2xl sm:text-3xl">
@@ -134,26 +136,28 @@ export default function DashboardPage() {
 
         {/* Export / WhatsApp Buttons */}
         <div className="flex items-center gap-2">
-          <button
+          <Button
+            variant="primary"
+            size="sm"
             onClick={handleShareWhatsApp}
             disabled={sharing}
-            className="px-3.5 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-400 border border-emerald-500/30 text-xs font-bold transition flex items-center gap-2 shadow-sm"
             title="مشاركة ملخص اليوم عبر واتساب"
           >
             <Share2 className="w-3.5 h-3.5" />
             <span>{sharing ? "جاري التجهيز..." : "تقرير واتساب"}</span>
-          </button>
+          </Button>
 
-          <button
+          <Button
+            variant="secondary"
+            size="sm"
             onClick={handlePrint}
-            className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 text-xs font-bold transition flex items-center gap-2"
             title="طباعة وتصدير التقرير PDF"
           >
             <Printer className="w-3.5 h-3.5" />
             <span>طباعة PDF</span>
-          </button>
+          </Button>
         </div>
-      </header>
+      </Card>
 
       <div className="bento-grid">
       {/* Large Cards: دخل النهارده - مصروف النهارده - صافي النهارده */}

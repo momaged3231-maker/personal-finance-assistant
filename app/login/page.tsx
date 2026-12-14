@@ -3,7 +3,6 @@
 import { useState } from "react";
 import Link from "next/link";
 import {
-  Sparkles,
   Lock,
   Mail,
   ArrowRight,
@@ -90,9 +89,7 @@ export default function LoginPage() {
         {/* Brand Header */}
         <div className="text-center space-y-2">
           <Link href="/landing" className="inline-flex items-center gap-2 group">
-            <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-[#7DFF51] via-[#00DBB7] to-[#7DFF51] flex items-center justify-center shadow-xl shadow-[#7DFF51]/25 group-hover:scale-105 transition-transform duration-300">
-              <Sparkles className="w-6 h-6 text-[#0A0A17]" />
-            </div>
+            <img src="/logo.svg" alt="لوجو صحبي" className="w-12 h-12 rounded-2xl shadow-lg group-hover:scale-105 transition-transform duration-300" />
           </Link>
           <h1 className="text-2xl font-black text-white">تسجيل الدخول للمنظومة</h1>
           <p className="text-sm text-slate-400">

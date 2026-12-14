@@ -106,7 +106,7 @@ export default function EditTransactionModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="bg-[#101726] border border-slate-800 rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl">
+      <div className="bg-(--sahby-surface) border border-slate-800 rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl">
         {/* Header */}
         <div className="flex items-center justify-between p-5 border-b border-slate-800 bg-slate-900/50">
           <div className="flex items-center gap-3">

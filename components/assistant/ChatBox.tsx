@@ -17,6 +17,8 @@ import {
   Camera,
 } from "lucide-react";
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, ParsedAction, formatEgp } from "@/lib/types";
+import Select from "@/components/ui/Select";
+import Badge from "@/components/ui/Badge";
 import { pickArabicVoice, chunkForSpeech, recognitionErrorMessage, microphoneErrorMessage } from "@/lib/voice";
 
 interface Message {
@@ -679,11 +681,9 @@ export default function ChatBox() {
                             ? "اقتراح تعديل"
                             : "طلب تسجيل عملية مالية"}
                         </span>
-                        <span
-                          className={`px-2 py-0.5 rounded-md font-bold text-[10px] ${actionTypeColor(a.type)}`}
-                        >
+                        <Badge className={actionTypeColor(a.type)}>
                           {actionTypeLabel(a.type)}
-                        </span>
+                        </Badge>
                       </div>
 
                       <div className="grid grid-cols-2 gap-2 text-xs">
@@ -719,16 +719,16 @@ export default function ChatBox() {
                         <div>
                           <span className="text-slate-400 block text-[10px]">التصنيف:</span>
                           {isMoneyTx ? (
-                            <select
+                            <Select
                               value={effCategory}
                               onChange={(e) => setActionDraft(m.id, idx, { category: e.target.value })}
                               aria-label="تصنيف العملية"
-                              className="w-full mt-1 px-2 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-slate-100 text-xs font-bold focus:outline-none focus:border-emerald-500 min-h-[36px]"
+                              className="mt-1 min-h-[44px]"
                             >
                               {catOptions.map((c) => (
                                 <option key={c} value={c}>{c}</option>
                               ))}
-                            </select>
+                            </Select>
                           ) : (
                             <span className="font-semibold text-slate-300">{a.category}</span>
                           )}
@@ -740,7 +740,7 @@ export default function ChatBox() {
                           <label className="text-[11px] font-bold text-slate-300 shrink-0" htmlFor={slot + "-type"}>
                             النوع:
                           </label>
-                          <select
+                          <Select
                             id={slot + "-type"}
                             value={effType}
                             onChange={(e) => {
@@ -751,11 +751,11 @@ export default function ChatBox() {
                               });
                             }}
                             aria-label="نوع العملية: مصروف أم دخل"
-                            className="flex-1 px-2 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-slate-100 text-xs font-bold focus:outline-none focus:border-emerald-500 min-h-[36px]"
+                            className="flex-1 min-h-[44px]"
                           >
                             <option value="expense">مصروف</option>
                             <option value="income">دخل</option>
-                          </select>
+                          </Select>
                         </div>
                       )}
 

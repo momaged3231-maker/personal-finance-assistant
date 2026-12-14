@@ -102,7 +102,7 @@ export default function PwaBoot() {
       {(offlineNow || queued > 0) && (
         <div
           role="status"
-          className="fixed top-2 left-1/2 -translate-x-1/2 z-[100] flex items-center gap-2 rounded-full border border-amber-500/40 bg-[#1A1206]/95 px-4 py-1.5 text-xs text-amber-200 shadow-lg backdrop-blur"
+          className="fixed top-2 left-1/2 -translate-x-1/2 z-[100] flex items-center gap-2 rounded-full border border-amber-500/40 bg-(--sahby-ink-900)/95 px-4 py-1.5 text-xs text-amber-200 shadow-lg backdrop-blur"
         >
           <WifiOff className="h-3.5 w-3.5 shrink-0" />
           <span>
