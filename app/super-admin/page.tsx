@@ -286,7 +286,7 @@ export default function SuperAdminPage() {
           ["أجهزة محظورة", data.stats.blockedDevicesCount],
           ["زوّار الآن", data.stats.liveGuestsCount],
         ].map(([label, value]) => (
-          <div key={String(label)} className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
+          <div key={String(label)} className="bento-card p-4">
             <p className="text-[11px] text-slate-400">{label}</p>
             <p className="mt-1 text-2xl font-black text-white">{value}</p>
           </div>
@@ -294,7 +294,7 @@ export default function SuperAdminPage() {
       </section>
 
       <section className="grid gap-3 md:grid-cols-2">
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
+        <div className="bento-card p-4">
           <h2 className="text-sm font-black text-white">حسب الخطة</h2>
           <div className="mt-2 flex flex-wrap gap-2">
             {Object.entries(data.stats.byPlan || {}).map(([k, v]) => (
@@ -302,7 +302,7 @@ export default function SuperAdminPage() {
             ))}
           </div>
         </div>
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
+        <div className="bento-card p-4">
           <h2 className="text-sm font-black text-white">حسب الحالة</h2>
           <div className="mt-2 flex flex-wrap gap-2">
             {Object.entries(data.stats.byStatus || {}).map(([k, v]) => (

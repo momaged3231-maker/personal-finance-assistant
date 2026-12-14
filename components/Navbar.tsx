@@ -18,6 +18,7 @@ import {
   ShieldAlert,
   ArrowLeft,
   Receipt,
+  Layers3,
 } from "lucide-react";
 import { UserRecord } from "@/lib/types";
 
@@ -39,6 +40,7 @@ const LANDING_LINKS = [
 export default function Navbar() {
   const pathname = usePathname();
   const [session, setSession] = useState<SessionData | null>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
 
   // Guest marketing mode: light theme, clean CTAs (works at / and /landing)
   const isGuestLanding = !session?.authenticated && (pathname === "/landing" || pathname === "/");
@@ -361,13 +363,45 @@ export default function Navbar() {
         )}
       </header>
 
-      {/* Mobile Floating Bottom Bar (Hidden on marketing page for guests) */}
+      {/* Mobile Floating Bottom Bar (Hidden on marketing page for guests).
+          Five primary tabs + assistant + a "more" menu: 7 crammed tabs made
+          labels truncate and buttons stick together on 375–393px screens. */}
       {!isGuestLanding && (
         <div className="md:hidden fixed bottom-3 left-3 right-3 z-50">
+          {moreOpen && (
+            <div className="bento-card p-2 mb-2 shadow-xl">
+              <p className="px-2 py-1 text-[10px] font-bold text-slate-500">المزيد</p>
+              <div className="grid grid-cols-2 gap-1.5">
+                {links
+                  .filter((item) => !["/", "/day", "/debts", "/goals", "/assistant"].includes(item.href))
+                  .map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <Link
+                        key={item.href}
+                        href={item.href}
+                        onClick={() => setMoreOpen(false)}
+                        className="flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-800/60 px-3 py-2.5 text-xs font-bold text-slate-200 min-h-[44px]"
+                      >
+                        <Icon className="w-4 h-4 shrink-0" />
+                        <span className="truncate">{item.label}</span>
+                      </Link>
+                    );
+                  })}
+                <Link
+                  href={session?.authenticated ? "/settings" : "/login"}
+                  onClick={() => setMoreOpen(false)}
+                  className="flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-800/60 px-3 py-2.5 text-xs font-bold text-slate-200 min-h-[44px]"
+                >
+                  <Settings className="w-4 h-4 shrink-0" />
+                  إعداداتي
+                </Link>
+              </div>
+            </div>
+          )}
           <nav className="card-fintech bg-slate-950/95 border border-slate-800/80 rounded-2xl p-1 flex items-center gap-0.5 shadow-2xl shadow-black/80 backdrop-blur-xl">
           {links
-            .filter((item) => item.href !== "/assistant")
-            .slice(0, 5)
+            .filter((item) => ["/", "/day", "/debts", "/goals", "/bills"].includes(item.href))
             .map((item) => {
             const Icon = item.icon;
             const isActive = pathname === item.href;
@@ -402,15 +436,18 @@ export default function Navbar() {
             </div>
             <span className="text-[10px] truncate w-full text-center leading-none">المساعد</span>
           </Link>
-          <Link
-            href={session?.authenticated ? "/settings" : "/login"}
-            className="flex-1 min-w-0 flex flex-col items-center gap-0.5 py-1 px-0.5 text-slate-400"
+          <button
+            type="button"
+            onClick={() => setMoreOpen((v) => !v)}
+            aria-expanded={moreOpen}
+            aria-label="المزيد من الصفحات"
+            className={`flex-1 min-w-0 flex flex-col items-center gap-0.5 py-1 px-0.5 rounded-xl min-h-[44px] justify-center ${moreOpen ? "text-emerald-300 bg-emerald-500/10" : "text-slate-400"}`}
           >
             <div className="p-1 rounded-lg shrink-0">
-              {session?.authenticated ? <Settings className="w-4 h-4" /> : <LogIn className="w-4 h-4" />}
+              <Layers3 className="w-4 h-4" />
             </div>
-            <span className="text-[10px] truncate w-full text-center leading-none">{session?.authenticated ? "إعدادات" : "دخول"}</span>
-          </Link>
+            <span className="text-[10px] truncate w-full text-center leading-none">المزيد</span>
+          </button>
         </nav>
       </div>
       )}
