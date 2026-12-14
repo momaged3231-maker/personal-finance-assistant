@@ -269,6 +269,56 @@
   }
 }
 
+/* --- Token layers (design-system skill: primitive -> semantic -> component)
+   Primitives are the raw palette. Semantics alias them by purpose
+   (--color group). Components consume semantics via btn, card and input tokens.
+   The sahby-prefixed names from the original warm layer are kept as aliases
+   so every existing usage keeps working. Source mirror: design-system/sahby/tokens.json (DTCG). */
+:root {
+  /* Primitive */
+  --sahby-green-900: #0A4433;
+  --sahby-green-700: #0E5C43;
+  --sahby-green-600: #147A5A;
+  --sahby-gold-600: #A9812F;
+  --sahby-gold-700: #8A6A24;
+  --sahby-gold-100: #F4E4C1;
+  --sahby-paper-50: #FFFDF8;
+  --sahby-paper-100: #F6F1E7;
+  --sahby-paper-200: #F4ECDD;
+  --sahby-paper-300: #E9DFCB;
+  --sahby-ink-900: #123B2E;
+  --sahby-ink-600: #3B4C43;
+  --sahby-line-300: #DFD4BD;
+  --sahby-danger-700: #A23830;
+
+  /* Semantic (purpose aliases) */
+  --color-paper: var(--sahby-paper-100);
+  --color-surface: var(--sahby-paper-50);
+  --color-surface-raised: var(--sahby-paper-200);
+  --color-ink: var(--sahby-ink-900);
+  --color-ink-soft: var(--sahby-ink-600);
+  --color-muted: #62695C;
+  --color-line: var(--sahby-line-300);
+  --color-brand: var(--sahby-green-700);
+  --color-brand-hover: var(--sahby-green-600);
+  --color-accent: var(--sahby-gold-600);
+  --color-danger: var(--sahby-danger-700);
+
+  /* Component tokens */
+  --btn-primary-bg: var(--color-brand);
+  --btn-primary-hover: var(--color-brand-hover);
+  --btn-primary-fg: var(--color-surface);
+  --btn-gold-bg: var(--color-accent);
+  --btn-secondary-bg: var(--color-surface-raised);
+  --card-bg: var(--color-surface);
+  --card-border: var(--color-line);
+  --card-radius: 22px;
+  --input-bg: var(--color-surface);
+  --input-border: var(--color-line);
+  --input-fg: var(--color-ink);
+  --badge-gold-bg: var(--sahby-gold-100);
+}
+
 body {
   font-family: 'Alexandria', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   background-color: #090D16;

@@ -10,6 +10,7 @@ import {
   Clock,
 } from "lucide-react";
 import { formatEgp, SavingsGoalItem } from "@/lib/types";
+import { getCached, setCached } from "@/lib/client-cache";
 
 function goalStartLabel(createdAt: string): string {
   const start = new Date(createdAt);
@@ -41,10 +42,17 @@ export default function GoalsPage() {
   const [formDate, setFormDate] = useState("");
 
   const fetchGoals = async () => {
-    try {
+    const cached = getCached<{ goals?: SavingsGoalItem[] }>("goals-view", 60_000);
+    if (cached?.goals) {
+      setGoals(cached.goals);
+      setLoading(false);
+    } else {
       setLoading(true);
+    }
+    try {
       const res = await fetch("/api/finance?view=goals");
       const data = await res.json();
+      setCached("goals-view", data);
       if (data.goals) {
         setGoals(data.goals);
       }

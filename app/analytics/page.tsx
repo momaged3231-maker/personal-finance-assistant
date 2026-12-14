@@ -16,6 +16,7 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { formatEgp, CategoryBudgetItem } from "@/lib/types";
+import { getCached, setCached } from "@/lib/client-cache";
 
 interface AnalyticsData {
   today: {
@@ -50,11 +51,18 @@ export default function AnalyticsPage() {
   const [budgetLimitInput, setBudgetLimitInput] = useState("");
 
   const loadAnalytics = async () => {
-    try {
+    const cached = getCached<AnalyticsData>("analytics-view", 60_000);
+    if (cached) {
+      setData(cached);
+      setLoading(false);
+    } else {
       setLoading(true);
+    }
+    try {
       const res = await fetch("/api/finance?view=analytics");
       if (res.ok) {
         const json = await res.json();
+        setCached("analytics-view", json);
         setData(json);
       }
     } catch (e) {

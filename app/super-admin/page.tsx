@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import ProvidersTab from "@/components/ProvidersTab";
 import KnowledgeManager from "@/components/KnowledgeManager";
+import Card from "@/components/ui/Card";
 
 interface AdminUser {
   id: number;
@@ -286,30 +287,30 @@ export default function SuperAdminPage() {
           ["أجهزة محظورة", data.stats.blockedDevicesCount],
           ["زوّار الآن", data.stats.liveGuestsCount],
         ].map(([label, value]) => (
-          <div key={String(label)} className="bento-card p-4">
+          <Card key={String(label)} className="p-4">
             <p className="text-[11px] text-slate-400">{label}</p>
             <p className="mt-1 text-2xl font-black text-white">{value}</p>
-          </div>
+          </Card>
         ))}
       </section>
 
       <section className="grid gap-3 md:grid-cols-2">
-        <div className="bento-card p-4">
+        <Card className="p-4">
           <h2 className="text-sm font-black text-white">حسب الخطة</h2>
           <div className="mt-2 flex flex-wrap gap-2">
             {Object.entries(data.stats.byPlan || {}).map(([k, v]) => (
               <span key={k} className="rounded-full bg-slate-800 px-3 py-1 text-xs font-bold text-slate-200">{k}: {v}</span>
             ))}
           </div>
-        </div>
-        <div className="bento-card p-4">
+        </Card>
+        <Card className="p-4">
           <h2 className="text-sm font-black text-white">حسب الحالة</h2>
           <div className="mt-2 flex flex-wrap gap-2">
             {Object.entries(data.stats.byStatus || {}).map(([k, v]) => (
               <span key={k} className="rounded-full bg-slate-800 px-3 py-1 text-xs font-bold text-slate-200">{k}: {v}</span>
             ))}
           </div>
-        </div>
+        </Card>
       </section>
 
       {/* Customers + subscriptions */}

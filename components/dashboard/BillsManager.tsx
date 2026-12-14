@@ -14,6 +14,7 @@ import {
   Receipt,
 } from "lucide-react";
 import { formatEgp, piastresToEgp, getTodayDateString } from "@/lib/types";
+import { getCached, setCached } from "@/lib/client-cache";
 
 interface RecurringBill {
   id: number;
@@ -82,8 +83,15 @@ export function BillsManager() {
   const [success, setSuccess] = useState("");
 
   const fetchData = async () => {
-    try {
+    const cached = getCached<{ bills: RecurringBill[]; accounts: typeof accounts }>("bills-view", 60_000);
+    if (cached) {
+      setBills(cached.bills || []);
+      setAccounts(cached.accounts || []);
+      setLoading(false);
+    } else {
       setLoading(true);
+    }
+    try {
       const [billsRes, accountsRes] = await Promise.all([
         fetch("/api/bills?view=upcoming&days=60"),
         fetch("/api/finance"),
@@ -94,6 +102,7 @@ export function BillsManager() {
       const billsData = await billsRes.json();
       const accountsData = await accountsRes.json();
 
+      setCached("bills-view", { bills: billsData.bills || [], accounts: accountsData.accounts || [] });
       setBills(billsData.bills || []);
       setAccounts(accountsData.accounts || []);
     } catch (e) {
@@ -106,8 +115,15 @@ export function BillsManager() {
   useEffect(() => {
     let mounted = true;
     const loadData = async () => {
-      try {
+      const cached = getCached<{ bills: RecurringBill[]; accounts: typeof accounts }>("bills-view", 60_000);
+      if (cached && mounted) {
+        setBills(cached.bills || []);
+        setAccounts(cached.accounts || []);
+        setLoading(false);
+      } else if (mounted) {
         setLoading(true);
+      }
+      try {
         const [billsRes, accountsRes] = await Promise.all([
           fetch("/api/bills?view=upcoming&days=60"),
           fetch("/api/finance"),
@@ -118,6 +134,7 @@ export function BillsManager() {
         const billsData = await billsRes.json();
         const accountsData = await accountsRes.json();
 
+        setCached("bills-view", { bills: billsData.bills || [], accounts: accountsData.accounts || [] });
         if (mounted) {
           setBills(billsData.bills || []);
           setAccounts(accountsData.accounts || []);

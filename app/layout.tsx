@@ -41,7 +41,7 @@ export default function RootLayout({
         <link rel="preload" href="/fonts/UMBXrPdDqW66y0Y2usFeaijdA4M5.woff2" as="font" type="font/woff2" crossOrigin="anonymous" />
         <link rel="preload" href="/fonts/UMBXrPdDqW66y0Y2usFeai3dAw.woff2" as="font" type="font/woff2" crossOrigin="anonymous" />
       </head>
-      <body className="font-sans bg-[#090D16] text-[#F8FAFC] min-h-screen flex flex-col antialiased selection:bg-emerald-500/30 selection:text-emerald-200 relative">
+      <body className="font-sans min-h-screen flex flex-col antialiased relative">
         {/* 2px signature top accent line */}
         <div className="top-accent" />
 
