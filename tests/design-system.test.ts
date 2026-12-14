@@ -43,6 +43,11 @@ test("design system: dashboard uses the bento hero + grid; layout uses paper the
   assert.equal(dashboard.includes("editorial-title"), true);
   assert.equal(dashboard.includes("gold-rule"), true);
   assert.equal((dashboard.match(/className="bento-card bento-/g) || []).length >= 5, true);
+  assert.equal(
+    dashboard.includes('bento-card bento-wide sticky top-2'),
+    true,
+    "sticky quick-actions section spans the whole bento grid — a single 1/12 column squashes it vertically"
+  );
 
   const layout = readFileSync(join(root, "app/layout.tsx"), "utf8");
   assert.equal(layout.includes('themeColor: "#F6F1E7"'), true);

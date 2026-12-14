@@ -204,8 +204,10 @@ export default function DashboardPage() {
         />
       </section>
 
-      {/* Quick Actions Bar */}
-      <section className="sticky top-2 z-20 backdrop-blur-md py-1">
+      {/* Quick Actions Bar — MUST span the full bento grid width. Without
+          bento-wide it occupies a single 1/12 column and its inner text
+          collapses into a vertical column (the owner's screenshot). */}
+      <section className="bento-card bento-wide sticky top-2 z-20 backdrop-blur-md p-2">
         <QuickActions
           onOpenIncome={() => setIsIncomeOpen(true)}
           onOpenExpense={() => setIsExpenseOpen(true)}
