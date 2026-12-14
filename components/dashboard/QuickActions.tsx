@@ -59,13 +59,15 @@ export default function QuickActions({
       {/* Smart Parser Bar */}
       <button
         onClick={onOpenSmartParser}
-        className="w-full py-2.5 px-4 rounded-2xl bg-gradient-to-r from-emerald-600/10 via-amber-600/10 to-emerald-600/10 border border-emerald-500/30 text-emerald-300 font-bold text-xs flex flex-col sm:flex-row sm:items-center sm:justify-between items-start gap-2 transition-all group shadow-md min-h-[44px]"
+        className="w-full py-2.5 px-4 rounded-2xl bg-gradient-to-r from-emerald-600/10 via-amber-600/10 to-emerald-600/10 border border-emerald-500/30 text-emerald-300 font-bold text-xs flex flex-col sm:flex-row items-stretch sm:items-center sm:justify-between gap-2 transition-all group shadow-md min-h-[44px]"
       >
-        <span className="flex items-center gap-2 min-w-0">
+        {/* items-stretch on mobile: with items-start this span collapsed to
+            min-content and the Arabic sentence wrapped vertically. */}
+        <span className="flex items-center gap-2 w-full sm:w-auto sm:flex-1 min-w-0">
           <Sparkles className="w-4 h-4 shrink-0 text-amber-600 group-hover:rotate-12 transition-transform" />
-          <span className="leading-relaxed">القارئ الذكي لإشعارات InstaPay ورسائل البنوك وفودافون كاش</span>
+          <span className="leading-snug min-w-0">القارئ الذكي لإشعارات InstaPay ورسائل البنوك وفودافون كاش</span>
         </span>
-        <span className="text-[11px] bg-emerald-500/15 text-emerald-300 px-2 py-1 rounded-lg border border-emerald-500/30 shrink-0 self-end sm:self-auto">
+        <span className="text-[11px] bg-emerald-500/15 text-emerald-300 px-2 py-1 rounded-lg border border-emerald-500/30 shrink-0 self-end sm:self-auto whitespace-nowrap">
           الصق الرسالة فوراً ⚡
         </span>
       </button>
