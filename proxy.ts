@@ -39,6 +39,14 @@ export function proxy(request: NextRequest) {
     return secure(NextResponse.next(), request);
   }
 
+  // Legacy admin panel removed (simplification): /admin -> /super-admin.
+  // The Super Admin console absorbed its live features (custom subscription
+  // editor, blocked-device management); the rest was duplicated or dead
+  // (migrate_to_supabase/reset_data actions no longer exist in the API).
+  if (pathname === "/admin") {
+    return secure(NextResponse.redirect(new URL("/super-admin", request.url)), request);
+  }
+
   // 2. Check for active tenant auth cookie (or impersonation cookie).
   //    Values are HMAC-signed so a cookie can't be forged to impersonate an admin.
   const userIdCookie = request.cookies.get("finance_user_id")?.value;
