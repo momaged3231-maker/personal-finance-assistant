@@ -367,16 +367,25 @@ export default function ChatBox() {
       if (!res.ok) throw new Error(data.error || "خطأ في الاتصال بالمساعد");
 
       const botMsgId = "a-" + Date.now();
+      // Normalize to a plain actions array: some cached API responses /
+      // service-worker payloads may nest or omit fields — render must never
+      // depend on the optional chaining shape of the network payload.
+      const incomingActions: ParsedAction[] = Array.isArray(data.actions) && data.actions.length > 0
+        ? data.actions
+        : data.action
+          ? [data.action]
+          : [];
       const botMessage: Message = {
         id: botMsgId,
         role: "assistant",
         content: data.text || "تمام يا باشا!",
-        action: data.action,
-        actions: data.actions,
-        actionStatus: data.action && !data.actions ? "pending" : undefined,
-        actionStatuses: data.actions
-          ? Object.fromEntries(data.actions.map((_: ParsedAction, i: number) => [i, "pending"]))
-          : undefined,
+        action: incomingActions.length === 1 ? incomingActions[0] : undefined,
+        actions: incomingActions.length > 1 ? incomingActions : undefined,
+        actionStatus: incomingActions.length === 1 ? "pending" : undefined,
+        actionStatuses:
+          incomingActions.length > 1
+            ? Object.fromEntries(incomingActions.map((_: ParsedAction, i: number) => [i, "pending"]))
+            : undefined,
         createdAt: new Date().toLocaleTimeString("ar-EG", {
           hour: "2-digit",
           minute: "2-digit",

@@ -1201,7 +1201,7 @@ export async function handleLocalEgyptianQuery(
 
       // Detect category
       let category = "أخرى";
-      if (/سجائر|دخان|شيشة/i.test(query)) category = "سجائر";
+      if (/سجائر|سجاير|دخان|شيشة/i.test(query)) category = "سجائر";
       else if (/اكل|طعام|شرب|غدا|عشا|فطار|ساندوتش|قهوة|شاي|كافيه|سوبرماركت|لبن/i.test(query)) category = "طعام ومشروبات";
       else if (/بنزين|مواصلات|تاكسي|اوبر|ميكروباص|مترو/i.test(query)) category = "مواصلات وبنزين";
       else if (/فاتورة|نت|كهربا|غاز|مياه|ايجار/i.test(query)) category = "فواتير والتزامات";
