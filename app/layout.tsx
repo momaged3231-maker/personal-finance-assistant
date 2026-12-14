@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import Navbar from "@/components/Navbar";
 import PwaBoot from "@/components/PwaBoot";
+import SwipeNav from "@/components/SwipeNav";
 
 export const metadata: Metadata = {
   title: "صحبي | مساعدك المالي الشخصي",
@@ -47,6 +48,8 @@ export default function RootLayout({
 
         {/* PWA: service worker registration, install prompt, offline status */}
         <PwaBoot />
+        {/* Mobile: swipe right/left to move between main tabs */}
+        <SwipeNav />
 
         {/* Main Content Area */}
         <div className="relative z-10 flex-1 flex flex-col max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pb-24 md:pb-12 pt-3">
