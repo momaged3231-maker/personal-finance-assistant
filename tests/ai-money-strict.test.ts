@@ -41,8 +41,8 @@ test("AI action with 19.99 EGP converts to exactly 1,999 piastres", () => {
 });
 
 test("regression: no loose (rounding) EGP->piastres conversions remain on write paths", () => {
-  const ai = readFileSync(join(root, "lib/ai.ts"), "utf8");
-  assert.equal(/\begpToPiastres\(/.test(ai), false, "lib/ai.ts must use egpToPiastresForAction (strict) everywhere");
+  const ai = readFileSync(join(root, "lib/ai/actions.ts"), "utf8");
+  assert.equal(/\begpToPiastres\(/.test(ai), false, "action builders must use egpToPiastresForAction (strict) everywhere");
   assert.equal(ai.includes("egpToPiastresStrict"), true);
   assert.equal(ai.includes("function egpToPiastresForAction"), true);
 

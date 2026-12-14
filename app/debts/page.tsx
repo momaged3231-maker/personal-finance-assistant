@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   Users,
   Plus,
@@ -14,8 +14,8 @@ import {
   Bell,
   CalendarClock,
 } from "lucide-react";
-import { formatEgp, egpToPiastres, piastresToEgp, DebtItem, GamEyaMeta, GamEyaInstallment } from "@/lib/types";
-import { getCached, setCached } from "@/lib/client-cache";
+import { formatEgp, egpToPiastres, piastresToEgp, DebtItem, GamEyaMeta } from "@/lib/types";
+import { useDebtsData } from "@/lib/hooks/useDebtsData";
 import {
   normalizeGamEyaFrequency,
   gamEyaFreqLabel,
@@ -27,10 +27,7 @@ import {
 } from "@/lib/finance";
 
 export default function DebtsPage() {
-  const [debts, setDebts] = useState<DebtItem[]>([]);
-  const [gamMeta, setGamMeta] = useState<Record<number, GamEyaMeta>>({});
-  const [gamSchedules, setGamSchedules] = useState<Record<number, GamEyaInstallment[]>>({});
-  const [loading, setLoading] = useState(true);
+  const { debts, gamMeta, gamSchedules, loading, fetchDebts } = useDebtsData();
   const [filterType, setFilterType] = useState<"all" | "gam_eya" | "i_owe" | "owed_to_me">("all");
   const [periodType, setPeriodType] = useState<"all" | "today" | "week" | "month" | "year">("all");
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -66,53 +63,6 @@ export default function DebtsPage() {
   const [formReceiptDate, setFormReceiptDate] = useState("");
   const [formPaidInstallments, setFormPaidInstallments] = useState("");
   const [formFreq, setFormFreq] = useState<GamEyaFrequency>("monthly");
-
-  const fetchDebts = async () => {
-    const applyPayload = (data: {
-      debts?: typeof debts;
-      gamEyaMeta?: Record<string, GamEyaMeta>;
-      gamEyaSchedules?: Record<string, GamEyaInstallment[]>;
-    }) => {
-      if (data.debts) setDebts(data.debts);
-      if (data.gamEyaMeta) {
-        const map: Record<number, GamEyaMeta> = {};
-        for (const [id, meta] of Object.entries(data.gamEyaMeta)) {
-          map[Number(id)] = meta;
-        }
-        setGamMeta(map);
-      }
-      if (data.gamEyaSchedules) {
-        const map: Record<number, GamEyaInstallment[]> = {};
-        for (const [id, sched] of Object.entries(data.gamEyaSchedules)) {
-          map[Number(id)] = sched;
-        }
-        setGamSchedules(map);
-      }
-    };
-    // Instant paint from cache on revisit; revalidate in background.
-    type DebtsPayload = Parameters<typeof applyPayload>[0];
-    const cached = getCached<DebtsPayload>("debts-view", 60_000);
-    if (cached) {
-      applyPayload(cached);
-      setLoading(false);
-    } else {
-      setLoading(true);
-    }
-    try {
-      const res = await fetch("/api/finance?view=debts");
-      const data = await res.json();
-      setCached("debts-view", data);
-      applyPayload(data);
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchDebts();
-  }, []);
 
   const isStructuredGamEya = (type: string) =>
     type === "gam_eya" && parseFloat(formInstallment) > 0 && parseFloat(formMonths) > 0;

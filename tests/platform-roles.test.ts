@@ -217,7 +217,7 @@ test("F5 completion: ProvidersTab writes ONLY via audited system-settings API, r
   assert.equal(tab.includes('action: "update_setting"'), false, "legacy admin-row write path must be gone");
   assert.equal(tab.includes('action: "update_system_setting"'), true);
   assert.equal(tab.includes("saveSystemSettings"), true);
-  const ai = readFileSync(join(root, "lib/ai.ts"), "utf8");
+  const ai = readFileSync(join(root, "lib/ai/providers.ts"), "utf8");
   const sysIdx = ai.indexOf("const sys = await getSystemSettings()");
   const legacyIdx = ai.indexOf("const settings = await getSettings(configOwnerId)");
   assert.ok(sysIdx > 0 && legacyIdx > sysIdx, "system_settings must be read before legacy admin-row settings");
@@ -271,9 +271,10 @@ test("owner directive regression: finance settings endpoint blocks/strips AI key
     assert.equal(src.includes("isCurrentUserAdmin"), false, rel);
   }
   const ai = readFileSync(join(root, "lib/ai.ts"), "utf8");
+  const prompts = readFileSync(join(root, "lib/ai/prompts.ts"), "utf8");
   assert.equal(ai.includes("sysSettings.assistant_name"), true, "persona resolves platform-first");
-  assert.equal(ai.includes("customPersona ? `"), true, "custom persona is actually injected into the prompt");
-  assert.equal(ai.includes("aiTone ? `"), true, "tone is actually injected into the prompt");
+  assert.equal(prompts.includes("customPersona ? `"), true, "custom persona is actually injected into the prompt");
+  assert.equal(prompts.includes("aiTone ? `"), true, "tone is actually injected into the prompt");
 });
 
 test("simplification: AI/providers/knowledge live only in /super-admin; customer settings keep only their own memory", () => {
@@ -400,7 +401,7 @@ test("owner directive regression: no key material flows to the browser (admin pa
   const modelsRoute = readFileSync(join(root, "app/api/ai/models/route.ts"), "utf8");
   assert.equal(modelsRoute.includes('requirePlatformAccess("system_setting")'), true);
 
-  const ai = readFileSync(join(root, "lib/ai.ts"), "utf8");
+  const ai = readFileSync(join(root, "lib/ai/providers.ts"), "utf8");
   assert.equal(ai.includes("sys[`ai_key_${fb.provider}`]"), true, "runtime chain prefers stored platform keys");
 
   const schema = readFileSync(join(root, "supabase_schema.sql"), "utf8");

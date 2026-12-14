@@ -6,20 +6,16 @@ import {
   Bot,
   Send,
   User,
-  Sparkles,
   Loader2,
-  CheckCircle2,
-  XCircle,
   Mic,
   MicOff,
   Volume2,
   VolumeX,
   Camera,
 } from "lucide-react";
-import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, ParsedAction, formatEgp } from "@/lib/types";
-import Select from "@/components/ui/Select";
-import Badge from "@/components/ui/Badge";
-import { pickArabicVoice, chunkForSpeech, recognitionErrorMessage, microphoneErrorMessage } from "@/lib/voice";
+import { ParsedAction } from "@/lib/types";
+import ActionCard from "@/components/assistant/ActionCard";
+import { useAssistantVoice } from "@/components/assistant/useAssistantVoice";
 
 interface Message {
   id: string;
@@ -57,14 +53,9 @@ export default function ChatBox() {
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
-  // Voice recognition and speech synthesis state
-  const [isListening, setIsListening] = useState(false);
   const [autoSpeak, setAutoSpeak] = useState(false);
-  const [speakingId, setSpeakingId] = useState<string | null>(null);
-  const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
-  const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
-  // Invalidates queued utterance callbacks when speech is cancelled/replaced.
-  const speakTokenRef = useRef(0);
+  const { isListening, setIsListening, speakingId, voiceNotice, setVoiceNotice, toggleListening, speakText, recognitionRef } =
+    useAssistantVoice({ onTranscript: (t) => setInput(t) });
 
   const loadingPhrases = ["بجهز ردك...", "بقرأ حساباتك...", "بفكر في إجابة..."];
   const [loadingPhrase, setLoadingPhrase] = useState(loadingPhrases[0]);
@@ -81,92 +72,7 @@ export default function ChatBox() {
   useEffect(() => {
     setLoadingPhrase(loadingPhrases[loadingTick % loadingPhrases.length]);
   }, [loadingTick]);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const recognitionRef = useRef<any>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-
-  // Initialize Speech Recognition (Web Speech API)
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-      if (SpeechRecognition) {
-        const recognition = new SpeechRecognition();
-        recognition.continuous = false;
-        recognition.interimResults = true;
-        recognition.lang = "ar-EG"; // Arabic (Egypt)
-
-        recognition.onstart = () => {
-          setIsListening(true);
-        };
-
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        recognition.onresult = (event: any) => {
-          let transcript = "";
-          for (let i = 0; i < event.results.length; i++) {
-            transcript += event.results[i][0].transcript;
-          }
-          setInput(transcript);
-        };
-
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        recognition.onerror = (event: any) => {
-          console.error("Speech recognition error:", event.error);
-          setIsListening(false);
-          const message = recognitionErrorMessage(String(event.error || ""));
-          if (message) setVoiceNotice(message);
-        };
-
-        recognition.onend = () => {
-          setIsListening(false);
-        };
-
-        recognitionRef.current = recognition;
-      }
-    }
-  }, []);
-
-  // Device voices load asynchronously — refresh the cache when they arrive.
-  useEffect(() => {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
-    const loadVoices = () => {
-      voicesRef.current = window.speechSynthesis.getVoices();
-    };
-    loadVoices();
-    window.speechSynthesis.addEventListener("voiceschanged", loadVoices);
-    return () => window.speechSynthesis.removeEventListener("voiceschanged", loadVoices);
-  }, []);
-
-  async function toggleListening() {
-    if (!recognitionRef.current) {
-      setVoiceNotice("الإدخال الصوتي غير مدعوم في هذا المتصفح — استخدم Chrome أو Edge للتعرف على الصوت");
-      return;
-    }
-    setVoiceNotice(null);
-
-    if (isListening) {
-      recognitionRef.current.stop();
-      setIsListening(false);
-      return;
-    }
-
-    try {
-      // Mic-permission preflight: a site whose permission was previously
-      // denied fails SpeechRecognition silently ("not-allowed", no prompt).
-      // Requesting the mic explicitly in this click handler reliably
-      // re-prompts when allowed, and names the exact remedy when blocked.
-      if (navigator.mediaDevices?.getUserMedia) {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        stream.getTracks().forEach((track) => track.stop());
-      }
-      recognitionRef.current.start();
-    } catch (err) {
-      const name = err instanceof Error ? err.name : "";
-      console.error("Failed to start speech recognition", err);
-      if (name === "InvalidStateError") return; // already listening
-      setVoiceNotice(microphoneErrorMessage(name));
-    }
-  }
 
   // Scan a receipt / invoice photo with AI vision
   async function handleScanFile(file: File) {
@@ -222,73 +128,6 @@ export default function ChatBox() {
       setLoading(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
-  }
-
-  // Text to Speech: pick a real Arabic device voice (a lang tag alone often
-  // yields silence) and queue the reply in chunks (Chromium cuts off very
-  // long single utterances). Failures are shown to the user, not swallowed.
-  function speakText(text: string, msgId?: string) {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-      setVoiceNotice("النطق الصوتي غير مدعوم في هذا المتصفح — جرّب Chrome أو Edge");
-      return;
-    }
-
-    if (speakingId && speakingId === msgId) {
-      speakTokenRef.current += 1;
-      window.speechSynthesis.cancel();
-      setSpeakingId(null);
-      return;
-    }
-    if (speakingId) {
-      speakTokenRef.current += 1;
-      window.speechSynthesis.cancel();
-      setSpeakingId(null);
-    }
-
-    const clean = text
-      .replace(/[*_#•]/g, "")
-      .replace(/[\u{1F600}-\u{1F64F}\u{1F300}-\u{1F5FF}\u{1F680}-\u{1F6FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/gu, "")
-      .trim();
-    if (!clean) return;
-
-    const freshVoices = window.speechSynthesis.getVoices();
-    if (freshVoices.length) voicesRef.current = freshVoices;
-    const voice = pickArabicVoice(voicesRef.current);
-    const chunks = chunkForSpeech(clean);
-    const token = ++speakTokenRef.current;
-
-    if (msgId) setSpeakingId(msgId);
-    setVoiceNotice(null);
-
-    let idx = 0;
-    const speakNext = () => {
-      if (token !== speakTokenRef.current) return; // cancelled or replaced
-      if (idx >= chunks.length) {
-        setSpeakingId(null);
-        return;
-      }
-      const utterance = new SpeechSynthesisUtterance(chunks[idx]);
-      idx += 1;
-      if (voice) {
-        utterance.voice = voice;
-        utterance.lang = voice.lang;
-      } else {
-        utterance.lang = "ar-SA";
-      }
-      utterance.rate = 1.0;
-      utterance.onend = () => {
-        if (token === speakTokenRef.current) speakNext();
-      };
-      utterance.onerror = () => {
-        if (token !== speakTokenRef.current) return;
-        setSpeakingId(null);
-        setVoiceNotice(
-          "تعذر تشغيل الصوت على هذا الجهاز — تأكد من تثبيت صوت عربي (إعدادات الجهاز ← النطق/اللغة) ثم حاول مرة أخرى"
-        );
-      };
-      window.speechSynthesis.speak(utterance);
-    };
-    speakNext();
   }
 
   // Auto-scroll
@@ -513,51 +352,6 @@ export default function ChatBox() {
     "تنبيهات الميزانية",
   ];
 
-  const actionTypeLabel = (type: string): string => {
-    const map: Record<string, string> = {
-      expense: "مصروف",
-      income: "دخل",
-      transfer: "تحويل",
-      debt_create: "دين جديد",
-      debt_payment: "دفعة دين",
-      debt_delete: "حذف دين",
-      savings_goal_create: "هدف ادخار",
-      savings_deposit: "إيداع هدف",
-      savings_goal_delete: "حذف هدف",
-      bill_create: "فاتورة دورية",
-      budget_set: "حد ميزانية",
-      transaction_delete: "حذف عملية",
-      transaction_update: "تصحيح عملية",
-    };
-    return map[type] || "عملية";
-  };
-
-  const actionTypeColor = (type: string): string => {
-    if (type === "expense") return "bg-rose-500/20 text-rose-400";
-    if (type === "income") return "bg-emerald-500/20 text-emerald-400";
-    if (type === "transfer") return "bg-blue-500/20 text-blue-400";
-    return "bg-indigo-500/20 text-indigo-300";
-  };
-
-  const actionAmountLabel = (type: string): string => {
-    if (type === "savings_goal_create") return "الهدف المطلوب";
-    if (type === "budget_set") return "الحد الشهري";
-    return "المبلغ";
-  };
-
-  const NO_AMOUNT_TYPES = new Set([
-    "transaction_delete",
-    "savings_goal_delete",
-    "debt_delete",
-  ]);
-  const SHOW_ACCOUNT_TYPES = new Set([
-    "expense",
-    "income",
-    "transfer",
-    "debt_payment",
-    "savings_deposit",
-  ]);
-
   return (
     <div className="flex flex-col h-[75vh] glass-card rounded-3xl overflow-hidden border border-slate-800 shadow-2xl">
       {/* Assistant Header */}
@@ -656,145 +450,21 @@ export default function ChatBox() {
                     ? m.actionStatuses?.[idx] || "pending"
                     : m.actionStatus || "pending";
                   if (status !== "pending") return null;
-                  const slot = m.id + ":" + idx;
-                  const draft = m.actionDrafts?.[idx];
-                  const effType = draft?.type || a.type;
-                  const effCategory = draft?.category || a.category;
-                  const isMoneyTx = a.type === "expense" || a.type === "income";
-                  const baseCats = (effType === "income" ? INCOME_CATEGORIES : EXPENSE_CATEGORIES) as readonly string[];
-                  const catOptions = baseCats.includes(effCategory) ? [...baseCats] : [effCategory, ...baseCats];
                   return (
-                    <div
+                    <ActionCard
                       key={m.id + "-action-" + idx}
-                      className="mt-3 p-3.5 rounded-2xl bg-slate-950/80 border border-indigo-500/40 space-y-3"
-                    >
-                      <div className="flex items-center justify-between text-xs pb-2 border-b border-slate-800">
-                        <span className="font-bold text-indigo-300 flex items-center gap-1.5">
-                          <Sparkles className="w-3.5 h-3.5" />
-                          {m.actions && m.actions.length > 1
-                            ? `طلب ${idx + 1} من ${m.actions.length}`
-                            : a.type === "transaction_delete" ||
-                              a.type === "debt_delete" ||
-                              a.type === "savings_goal_delete"
-                            ? "طلب حذف"
-                            : a.type === "transaction_update"
-                            ? "اقتراح تعديل"
-                            : "طلب تسجيل عملية مالية"}
-                        </span>
-                        <Badge className={actionTypeColor(a.type)}>
-                          {actionTypeLabel(a.type)}
-                        </Badge>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-2 text-xs">
-                        {!NO_AMOUNT_TYPES.has(a.type) &&
-                          !(a.type === "transaction_update" && a.amount === 0) && (
-                            <div>
-                              <span className="text-slate-400 block text-[10px]">
-                                {actionAmountLabel(a.type)}:
-                              </span>
-                              <span className="font-black text-white text-base">
-                                {formatEgp(
-                                  a.type === "savings_goal_create"
-                                    ? a.targetAmount || a.amount
-                                    : a.amount
-                                )}
-                              </span>
-                            </div>
-                          )}
-                        <div>
-                          <span className="text-slate-400 block text-[10px]">الوصف:</span>
-                          <span className="font-bold text-slate-200">{a.description}</span>
-                        </div>
-                        {SHOW_ACCOUNT_TYPES.has(a.type) && (
-                          <div>
-                            <span className="text-slate-400 block text-[10px]">الحساب:</span>
-                            <span className="font-semibold text-slate-300">
-                              {a.type === "transfer"
-                                ? `${a.accountName} ➔ ${a.toAccountName}`
-                                : a.accountName}
-                            </span>
-                          </div>
-                        )}
-                        <div>
-                          <span className="text-slate-400 block text-[10px]">التصنيف:</span>
-                          {isMoneyTx ? (
-                            <Select
-                              value={effCategory}
-                              onChange={(e) => setActionDraft(m.id, idx, { category: e.target.value })}
-                              aria-label="تصنيف العملية"
-                              className="mt-1 min-h-[44px]"
-                            >
-                              {catOptions.map((c) => (
-                                <option key={c} value={c}>{c}</option>
-                              ))}
-                            </Select>
-                          ) : (
-                            <span className="font-semibold text-slate-300">{a.category}</span>
-                          )}
-                        </div>
-                      </div>
-
-                      {isMoneyTx && (
-                        <div className="flex items-center gap-2">
-                          <label className="text-[11px] font-bold text-slate-300 shrink-0" htmlFor={slot + "-type"}>
-                            النوع:
-                          </label>
-                          <Select
-                            id={slot + "-type"}
-                            value={effType}
-                            onChange={(e) => {
-                              const t = e.target.value;
-                              setActionDraft(m.id, idx, {
-                                type: t,
-                                category: t === "income" ? "دخل إضافي" : "أخرى",
-                              });
-                            }}
-                            aria-label="نوع العملية: مصروف أم دخل"
-                            className="flex-1 min-h-[44px]"
-                          >
-                            <option value="expense">مصروف</option>
-                            <option value="income">دخل</option>
-                          </Select>
-                        </div>
-                      )}
-
-                      {a.needsTypeConfirmation && (
-                        <p className="text-[11px] font-bold text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-2.5 py-1.5">
-                          ⚠️ ده مصروف ولا دخل؟ اختار النوع والتصنيف قبل الحفظ.
-                        </p>
-                      )}
-
-                      <div className="flex items-center gap-2 pt-1">
-                        <button
-                          onClick={() => handleConfirmAction(m.id, a, idx)}
-                          disabled={confirmingId === slot}
-                          className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-md shadow-emerald-600/20 transition-all disabled:opacity-50 min-h-[44px]"
-                        >
-                          {confirmingId === slot ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          ) : (
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                          )}
-                          <span>
-                            {["transaction_delete", "debt_delete", "savings_goal_delete", "transaction_update"].includes(a.type)
-                              ? "تأكيد"
-                              : "تأكيد وتسجيل الآن"}
-                          </span>
-                        </button>
-                        <button
-                          onClick={() => handleCancelAction(m.id, idx)}
-                          disabled={confirmingId === slot}
-                          className="flex items-center justify-center gap-1 py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs border border-slate-700 transition-colors min-h-[44px]"
-                        >
-                          <XCircle className="w-3.5 h-3.5" />
-                          <span>إلغاء</span>
-                        </button>
-                      </div>
-                    </div>
+                      a={a}
+                      index={idx}
+                      total={m.actions?.length || 1}
+                      slotId={m.id + ":" + idx}
+                      draft={m.actionDrafts?.[idx]}
+                      confirming={confirmingId === m.id + ":" + idx}
+                      onConfirm={() => handleConfirmAction(m.id, a, idx)}
+                      onCancel={() => handleCancelAction(m.id, idx)}
+                      onDraftChange={(patch) => setActionDraft(m.id, idx, patch)}
+                    />
                   );
                 })}
-
                 <div
                   className={`text-[10px] mt-1.5 ${
                     isUser ? "text-blue-200" : "text-slate-500"
