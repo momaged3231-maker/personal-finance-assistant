@@ -20,7 +20,8 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#090D16",
+  // Warm Arabic Editorial × Bento — sand paper, deep-green ink, quiet gold.
+  themeColor: "#F6F1E7",
 };
 
 export default function RootLayout({
@@ -40,8 +41,8 @@ export default function RootLayout({
 
         {/* Global calm ambient background gradient */}
         <div className="fixed inset-0 pointer-events-none z-0 overflow-hidden">
-          <div className="absolute top-[-15%] left-[20%] w-[650px] h-[500px] bg-emerald-500/[0.03] rounded-full blur-[150px]" />
-          <div className="absolute top-[-10%] right-[15%] w-[600px] h-[450px] bg-sky-500/[0.02] rounded-full blur-[150px]" />
+          <div className="absolute top-[-15%] left-[20%] w-[650px] h-[500px] bg-emerald-900/[0.05] rounded-full blur-[150px]" />
+          <div className="absolute top-[-10%] right-[15%] w-[600px] h-[450px] bg-amber-600/[0.07] rounded-full blur-[150px]" />
         </div>
 
         {/* PWA: service worker registration, install prompt, offline status */}

@@ -110,16 +110,18 @@ export default function DashboardPage() {
   }
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-300">
-      {/* Top Greeting & Export Actions */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div className="space-y-5 animate-in fade-in duration-300">
+      {/* Editorial hero — Warm Arabic Editorial × Bento */}
+      <header className="bento-card bento-hero flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
+          <span className="editorial-kicker">صحبي · متابعتك المالية</span>
+          <h1 className="editorial-title mt-2 text-2xl sm:text-3xl">
             {greeting}
           </h1>
-          <p className="text-xs sm:text-sm text-slate-400">
+          <p className="text-xs sm:text-sm text-slate-400 mt-1">
             إليك ملخص وضعك المالي وحساباتك اليوم
           </p>
+          <hr className="gold-rule mt-3 mb-0 w-40" />
         </div>
 
         {/* Export / WhatsApp Buttons */}
@@ -143,15 +145,16 @@ export default function DashboardPage() {
             <span>طباعة PDF</span>
           </button>
         </div>
-      </div>
+      </header>
 
+      <div className="bento-grid">
       {/* Large Cards: دخل النهارده - مصروف النهارده - صافي النهارده */}
-      <section>
+      <section className="bento-card bento-wide">
         <DailySummaryCards summary={data.todaySummary} />
       </section>
 
       {/* Quick Navigation to New Features (الجمعيات والديون والأهداف) */}
-      <section className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <section className="bento-card bento-wide grid grid-cols-1 sm:grid-cols-2 gap-3">
         <Link
           href="/debts"
           className="glass-panel p-4 rounded-3xl border border-indigo-500/30 bg-indigo-950/20 hover:border-indigo-500/50 transition-all flex items-center justify-between group"
@@ -194,7 +197,7 @@ export default function DashboardPage() {
       </section>
 
       {/* Account Balances: الكاش - البنك - Vodafone Cash */}
-      <section>
+      <section className="bento-card bento-half">
         <BalanceCards
           accounts={data.accounts}
           totalBalance={data.totalBalance}
@@ -212,12 +215,12 @@ export default function DashboardPage() {
       </section>
 
       {/* AI Assistant Preview Card */}
-      <section>
+      <section className="bento-card bento-half">
         <AssistantTeaser />
       </section>
 
       {/* Recent Transactions */}
-      <section>
+      <section className="bento-card bento-wide">
         <RecentTransactions
           transactions={data.recentTransactions}
           accounts={data.accounts}
@@ -225,6 +228,8 @@ export default function DashboardPage() {
           onTransactionUpdated={fetchDashboard}
         />
       </section>
+      </div>
+      {/* /bento-grid */}
 
       {/* Modals */}
       <ExpenseModal
