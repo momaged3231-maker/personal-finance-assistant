@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { formatEgp, formatRecordedAt, Transaction, Account, getTodayDateString, addDaysToDateString } from "@/lib/types";
 import EditTransactionModal from "@/components/transactions/EditTransactionModal";
+import { getCached, setCached } from "@/lib/client-cache";
 
 interface DayData {
   summary: {
@@ -35,13 +36,22 @@ export default function DayPage() {
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
 
   const fetchDayData = useCallback(async (date: string) => {
-    setLoading(true);
+    // Instant paint from cache on revisit; spinner only on first load.
+    const cacheKey = `day:${date}`;
+    const cached = getCached<DayData>(cacheKey, 60_000);
+    if (cached) {
+      setData(cached);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     try {
       const res = await fetch(`/api/finance?view=day&date=${date}`, {
         cache: "no-store",
       });
       if (res.ok) {
         const json = await res.json();
+        setCached(cacheKey, json);
         setData(json);
       }
     } catch (e) {
@@ -78,7 +88,7 @@ export default function DayPage() {
   const isToday = selectedDate === getTodayDateString();
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-300">
+    <div className="space-y-6 animate-in fade-in duration-100">
       {/* Date Header Controls */}
       <div className="glass-card p-4 rounded-3xl flex flex-col sm:flex-row items-center justify-between gap-4">
         <div>

@@ -11,6 +11,7 @@ import ExpenseModal from "@/components/transactions/ExpenseModal";
 import IncomeModal from "@/components/transactions/IncomeModal";
 import TransferModal from "@/components/transactions/TransferModal";
 import SmartParserModal from "@/components/dashboard/SmartParserModal";
+import { getCached, setCached } from "@/lib/client-cache";
 import {
   Loader2,
   Share2,
@@ -47,6 +48,13 @@ export default function DashboardPage() {
   const [sharing, setSharing] = useState(false);
 
   const fetchDashboard = useCallback(async () => {
+    // Instant paint from cache on repeat visits; background revalidation
+    // refreshes balances a moment later — no full-screen spinner.
+    const cached = getCached<DashboardData>("finance", 60_000);
+    if (cached) {
+      setData(cached);
+      setLoading(false);
+    }
     try {
       const res = await fetch("/api/finance", { cache: "no-store" });
       if (res.status === 401) {
@@ -55,6 +63,7 @@ export default function DashboardPage() {
       }
       if (res.ok) {
         const json = await res.json();
+        setCached("finance", json);
         setData(json);
       }
     } catch (e) {
@@ -109,7 +118,7 @@ export default function DashboardPage() {
   }
 
   return (
-    <div className="space-y-5 animate-in fade-in duration-300">
+    <div className="space-y-5 animate-in fade-in duration-100">
       {/* Editorial hero — Warm Arabic Editorial × Bento */}
       <header className="bento-card bento-hero flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
