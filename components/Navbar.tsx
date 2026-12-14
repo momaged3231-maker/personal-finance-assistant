@@ -8,7 +8,6 @@ import {
   CalendarDays,
   BarChart3,
   Bot,
-  Sparkles,
   Settings,
   Users,
   Target,
@@ -167,9 +166,12 @@ export default function Navbar() {
         }`}
       >
         <Link href="/" className="flex items-center gap-2.5 group">
-          <div className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/25 flex items-center justify-center text-emerald-600 group-hover:scale-105 transition-transform duration-200">
-            <Sparkles className="w-4 h-4" />
-          </div>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/logo.svg"
+            alt="لوجو صحبي"
+            className="w-9 h-9 rounded-xl group-hover:scale-105 transition-transform duration-200"
+          />
           <div>
             <span
               className={`text-sm font-black ${
