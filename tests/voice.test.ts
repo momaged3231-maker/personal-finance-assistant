@@ -81,15 +81,17 @@ test("regression: proxy Permissions-Policy must allow same-origin microphone (vo
 
 test("regression: ChatBox uses device Arabic voice + chunked queue + visible voice notices", () => {
   const chat = readFileSync(join(root, "components/assistant/ChatBox.tsx"), "utf8");
-  assert.equal(chat.includes("pickArabicVoice"), true, "selects a real Arabic device voice");
-  assert.equal(chat.includes("voiceschanged"), true, "refreshes async-loaded voices");
-  assert.equal(chat.includes("chunkForSpeech"), true, "long replies are chunked");
-  assert.equal(chat.includes("speakTokenRef"), true, "cancelled speech cannot resume stale chunks");
-  assert.equal(chat.includes("recognitionErrorMessage"), true, "mic errors are mapped for the user");
-  assert.equal(chat.includes("getUserMedia"), true, "mic permission preflight before recognition.start()");
-  assert.equal(chat.includes("microphoneErrorMessage"), true, "permission failures show the lock-icon remedy");
+  const hook = readFileSync(join(root, "components/assistant/useAssistantVoice.ts"), "utf8");
+  assert.equal(chat.includes("useAssistantVoice"), true, "ChatBox delegates voice to the hook");
+  assert.equal(hook.includes("pickArabicVoice"), true, "selects a real Arabic device voice");
+  assert.equal(hook.includes("voiceschanged"), true, "refreshes async-loaded voices");
+  assert.equal(hook.includes("chunkForSpeech"), true, "long replies are chunked");
+  assert.equal(hook.includes("speakTokenRef"), true, "cancelled speech cannot resume stale chunks");
+  assert.equal(hook.includes("recognitionErrorMessage"), true, "mic errors are mapped for the user");
+  assert.equal(hook.includes("getUserMedia"), true, "mic permission preflight before recognition.start()");
+  assert.equal(hook.includes("microphoneErrorMessage"), true, "permission failures show the lock-icon remedy");
   assert.equal(chat.includes("voiceNotice"), true, "voice problems render in the UI");
   assert.equal(chat.includes('alert("خاصية التعرف'), false, "voice-unsupported uses the inline notice, not alert()");
   // The old naive pattern (lang tag only, single utterance) must not return.
-  assert.equal(chat.includes('utterance.lang = "ar-SA";\n    utterance.rate'), false);
+  assert.equal(hook.includes('utterance.lang = "ar-SA";\n        utterance.rate'), false);
 });

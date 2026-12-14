@@ -136,7 +136,7 @@ test("phase 1: three-layer tokens, ui primitives, lint gate, route skeletons, ca
     assert.equal(existsSync(join(root, rel)), true, rel + " instant skeleton");
   }
 
-  const debts = readFileSync(join(root, "app/debts/page.tsx"), "utf8");
+  const debts = readFileSync(join(root, "lib/hooks/useDebtsData.ts"), "utf8");
   assert.equal(debts.includes('getCached<DebtsPayload>("debts-view"'), true);
   const goals = readFileSync(join(root, "app/goals/page.tsx"), "utf8");
   assert.equal(goals.includes('getCached<{ goals?: SavingsGoalItem[] }>("goals-view"'), true);

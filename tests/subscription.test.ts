@@ -44,7 +44,7 @@ test("regression: signup paths never grant client-selected paid plans", () => {
 });
 
 test("regression: chat and receipt-scan enforce the daily AI limit", () => {
-  const ai = readFileSync(join(root, "lib/ai.ts"), "utf8");
+  const ai = readFileSync(join(root, "lib/ai/memory.ts"), "utf8");
   assert.equal(ai.includes("free_ai_daily_limit"), true);
   assert.equal(ai.includes("checkAiDailyLimit"), true);
 

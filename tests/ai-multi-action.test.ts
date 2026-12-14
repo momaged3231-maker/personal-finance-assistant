@@ -38,7 +38,7 @@ test("owner sentence: 'سجل 50 سجاير و20 تبس و 150 تبس و 15 جن
 });
 
 test("owner directive: ambiguous items ask expense-vs-income; every card can edit type + category", () => {
-  const ai = readFileSync(join(root, "lib/ai.ts"), "utf8");
+  const ai = readFileSync(join(root, "lib/ai/local-parser.ts"), "utf8");
   assert.equal(ai.includes("needsTypeConfirmation = category === \"أخرى\""), true, "unknown items are flagged ambiguous");
 
   const types = readFileSync(join(root, "lib/types.ts"), "utf8");
@@ -47,16 +47,18 @@ test("owner directive: ambiguous items ask expense-vs-income; every card can edi
   assert.equal(types.includes("INCOME_CATEGORIES"), true);
 
   const chat = readFileSync(join(root, "components/assistant/ChatBox.tsx"), "utf8");
-  assert.equal(chat.includes("ده مصروف ولا دخل؟"), true, "ambiguous cards ask the user");
-  assert.equal(chat.includes('aria-label="نوع العملية: مصروف أم دخل"'), true, "type select exists");
-  assert.equal(chat.includes('aria-label="تصنيف العملية"'), true, "category select exists");
+  const card = readFileSync(join(root, "components/assistant/ActionCard.tsx"), "utf8");
+  assert.equal(card.includes("ده مصروف ولا دخل؟"), true, "ambiguous cards ask the user");
+  assert.equal(card.includes('aria-label="نوع العملية: مصروف أم دخل"'), true, "type select exists");
+  assert.equal(card.includes('aria-label="تصنيف العملية"'), true, "category select exists");
   assert.equal(chat.includes("setActionDraft"), true, "edits are kept per card");
   assert.equal(chat.includes("effectiveAction"), true, "edited type/category is what gets saved");
 });
 
 test("multi-request: assistant returns one action per request and ChatBox confirms each independently", () => {
-  const ai = readFileSync(join(root, "lib/ai.ts"), "utf8");
-  assert.equal(ai.includes("splitAssistantRequests"), true);
+  const ai = readFileSync(join(root, "lib/ai/local-parser.ts"), "utf8");
+  const actions = readFileSync(join(root, "lib/ai/actions.ts"), "utf8");
+  assert.equal(actions.includes("splitAssistantRequests"), true);
   assert.equal(ai.includes("actions,"), true, "multi branch returns actions array");
   assert.equal(
     ai.includes('debtPairs.length > 1'),
@@ -69,8 +71,9 @@ test("multi-request: assistant returns one action per request and ChatBox confir
   assert.equal(types.includes("actions?: ParsedAction[]"), true);
 
   const chat = readFileSync(join(root, "components/assistant/ChatBox.tsx"), "utf8");
+  const card = readFileSync(join(root, "components/assistant/ActionCard.tsx"), "utf8");
   assert.equal(chat.includes("m.actions || (m.action ? [m.action] : [])"), true, "renders every action");
   assert.equal(chat.includes("actionStatuses"), true, "per-action confirmation state");
   assert.equal(chat.includes("handleConfirmAction(m.id, a, idx)"), true, "confirm targets one action");
-  assert.equal(chat.includes("طلب ${idx + 1} من ${m.actions.length}"), true, "numbered cards");
+  assert.equal(card.includes("طلب ${index + 1} من ${total}"), true, "numbered cards");
 });
