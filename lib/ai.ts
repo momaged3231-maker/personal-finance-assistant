@@ -1125,7 +1125,7 @@ export async function handleLocalEgyptianQuery(userPrompt: string, userId: numbe
 
   const isIncomeCommand =
     (/^(دخلت|جالي|قبضت|كسبت|استلمت|دخل|ايراد)($|\s|[0-9])/i.test(query) ||
-      (/(صيانة|مرتب|شغل|ارباح|عمولة)/i.test(query) && /(دخلت|قبضت|جالي)/i.test(query))) &&
+      (/(مرتب|شغل|ارباح|دخل)/i.test(query) && /(دخلت|قبضت|جالي)/i.test(query))) &&
     !/جامعية|جمعية|جامعيه|جمعيه/i.test(query);
 
   const isTransferCommand =
@@ -1178,17 +1178,14 @@ export async function handleLocalEgyptianQuery(userPrompt: string, userId: numbe
   }
 
   // 2. Check for Income Recording Commands:
-  // "دخلت 600 صيانة", "جالي 12000 مرتب", "قبضت 500 شغل اضافي"
+  // "دخلت 600 دخل إضافي", "جالي 12000 مرتب", "قبضت 500 شغل اضافي"
   if (isIncomeCommand) {
     const amountNum = parseArabicNumber(query);
     if (amountNum && amountNum > 0) {
       let category = "دخل إضافي";
       let desc = "دخل إضافي";
 
-      if (/عمولة|عموله|نسبة|نسبه|مصنعية|صيانة|صيانه/i.test(query)) {
-        category = "عمولة";
-        desc = "إيراد عمولة";
-      } else if (/مرتب|راتب/i.test(query)) {
+      if (/مرتب|راتب/i.test(query)) {
         category = "مرتب";
         desc = "مرتب شهري";
       }
@@ -1695,14 +1692,6 @@ export async function handleLocalEgyptianQuery(userPrompt: string, userId: numbe
     };
   }
 
-  // "دخلت كام من العمولات الشهر ده؟"
-  if (/عمولة|عموله|صيانة|صيانه/i.test(query) && /الشهر|كام|دخل/i.test(query)) {
-    const month = await getMonthlySummary(undefined, userId);
-    return {
-      text: `إجمالي إيراد العمولات الشهر ده:\n💼 ${formatEgp(month.maintenanceIncome)}\nمن إجمالي دخل شهري قدره: ${formatEgp(month.income)}`,
-    };
-  }
-
   // "لمحة ذكية" / "وتيرة الصرف" / "تنبيهات الميزانية"
   if (/لمحة|لمحه|لمحتي|لمحتى|برايف|بروفايل|تقرير\s+شامل|موقفي\s+الكامل|صورة\s+كاملة|صوره\s+كامله/i.test(query)) {
     return { text: await getSmartBrief(userId) };
@@ -1722,7 +1711,7 @@ export async function handleLocalEgyptianQuery(userPrompt: string, userId: numbe
     const month = await getMonthlySummary(undefined, userId);
     const today = await getDailySummary(undefined, userId);
     return {
-      text: `📊 **ملخصك المالي الحالي:**\n\n• دخل الشهر: ${formatEgp(month.income)}\n  - العمولات والنسب: ${formatEgp(month.maintenanceIncome)}\n  - المرتب: ${formatEgp(month.salaryIncome)}\n• مصروفات الشهر: ${formatEgp(month.expense)}\n• الصافي الشهري: ${month.net >= 0 ? "فائض +" : "عجز "}${formatEgp(month.net)}\n\n• مصروف النهارده: ${formatEgp(today.expense)}`,
+      text: `📊 **ملخصك المالي الحالي:**\n\n• دخل الشهر: ${formatEgp(month.income)}\n  - المرتب: ${formatEgp(month.salaryIncome)}\n  - دخل إضافي: ${formatEgp(month.otherIncome)}\n• مصروفات الشهر: ${formatEgp(month.expense)}\n• الصافي الشهري: ${month.net >= 0 ? "فائض +" : "عجز "}${formatEgp(month.net)}\n\n• مصروف النهارده: ${formatEgp(today.expense)}`,
     };
   }
 
@@ -1822,7 +1811,7 @@ export async function handleLocalEgyptianQuery(userPrompt: string, userId: numbe
   // Default Egyptian friendly assistant reply
   const accountsShort = accounts.slice(0, 3).map((a) => `${a.name}: ${formatEgp(a.balance)}`).join(" | ");
   return {
-    text: `فهمتك يا فندم، ومش فاتني أي حاجة من حسابك الحالي:\n📌 ${accountsShort}\n\nتقدر تسألني بأي طريقة على سبيل المثال:\n• «صرفت كام النهارده؟»\n• «معايا كام في البنك؟»\n• «المتاح بعد الالتزامات كام؟»\n• «لو صرفت 1500 هيحصلي إيه؟»\n• «سجل 75 جنيه سجائر»\n• «دخلت 600 عمولة»\n\nولو قصدك حاجة معينة تاني، قوليها بكلماتك وأنا أرد عليك فوراً.`,
+    text: `فهمتك يا فندم، ومش فاتني أي حاجة من حسابك الحالي:\n📌 ${accountsShort}\n\nتقدر تسألني بأي طريقة على سبيل المثال:\n• «صرفت كام النهارده؟»\n• «معايا كام في البنك؟»\n• «المتاح بعد الالتزامات كام؟»\n• «لو صرفت 1500 هيحصلي إيه؟»\n• «سجل 75 جنيه سجائر»\n• «دخلت 600 دخل إضافي»\n\nولو قصدك حاجة معينة تاني، قوليها بكلماتك وأنا أرد عليك فوراً.`,
     unhandledByLocal: true,
   };
 }
@@ -1900,7 +1889,7 @@ export async function processAssistantMessage(userPrompt: string, userId: number
 - دخل النهارده: ${piastresToEgp(today.income)} جنيه
 - مصروف النهارده: ${piastresToEgp(today.expense)} جنيه
 - صافي النهارده: ${piastresToEgp(today.net)} جنيه
-- دخل الشهر حتى الآن: ${piastresToEgp(month.income)} جنيه (منها عمولات: ${piastresToEgp(month.maintenanceIncome)} جنيه، مرتب: ${piastresToEgp(month.salaryIncome)} جنيه)
+- دخل الشهر حتى الآن: ${piastresToEgp(month.income)} جنيه (منها مرتب: ${piastresToEgp(month.salaryIncome)} جنيه، دخل إضافي: ${piastresToEgp(month.otherIncome)} جنيه)
 - مصروف الشهر: ${piastresToEgp(month.expense)} جنيه
 - أعلى تصنيفات المصاريف: ${JSON.stringify(topExpenses.slice(0, 3))}
 - آخر العمليات: ${JSON.stringify(recent.map(r => ({ type: r.type, amount: piastresToEgp(r.amount), desc: r.description, date: r.date })))}

@@ -229,7 +229,7 @@ test("owner directive: platform AI keys are super-admin only (classification + s
   for (const k of ["ai_provider", "ai_model", "ai_model_groq", "ai_base_url", "ai_key_openai", "ai_api_key", "openai_key", "ai_fallbacks", "ai_tone", "assistant_name", "assistant_persona"]) {
     assert.equal(isPlatformAiConfigKey(k), true, k);
   }
-  for (const k of ["assistant_memory", "monthly_salary", "currency_symbol", "maintenance_shop_cut"]) {
+  for (const k of ["assistant_memory", "monthly_salary", "currency_symbol", "custom_goal"]) {
     assert.equal(isPlatformAiConfigKey(k), false, k);
   }
   assert.equal(isSecretAiSettingKey("ai_key_openai"), true);

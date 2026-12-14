@@ -127,7 +127,7 @@ export default function KnowledgeManager({ notify }: { notify: Notify }) {
         <span className="text-xs font-bold text-slate-300 block">إضافة مستند جديد</span>
         <input
           type="text"
-          placeholder="عنوان المستند (مثال: قواعد العمولة في الجمعيات)"
+          placeholder="عنوان المستند (مثال: قواعد الجمعيات والديون)"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:border-purple-500"

@@ -22,7 +22,10 @@ const EXPENSE_CATEGORIES = [
   "أخرى",
 ];
 
-const INCOME_CATEGORIES = ["مرتب", "عمولة", "صيانة", "دخل إضافي", "أخرى"];
+const INCOME_CATEGORIES = ["مرتب", "دخل إضافي", "أخرى"];
+// Historical rows from before the commission system was removed keep their
+// category when editing — we never rewrite the customer's old data.
+const LEGACY_INCOME_CATEGORIES = ["عمولة", "صيانة"];
 
 export default function EditTransactionModal({
   isOpen,
@@ -197,7 +200,13 @@ export default function EditTransactionModal({
                   onChange={(e) => setCategory(e.target.value)}
                   className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:border-blue-500"
                 >
-                  {(isIncome ? INCOME_CATEGORIES : EXPENSE_CATEGORIES).map((cat) => (
+                  {(isIncome
+                    ? [
+                        ...INCOME_CATEGORIES,
+                        ...(LEGACY_INCOME_CATEGORIES.includes(category) ? [category] : []),
+                      ]
+                    : EXPENSE_CATEGORIES
+                  ).map((cat) => (
                     <option key={cat} value={cat}>
                       {cat}
                     </option>

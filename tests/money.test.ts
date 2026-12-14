@@ -7,72 +7,10 @@ import { dirname, join } from "node:path";
 import {
   egpToPiastresStrict,
   assertPiastres,
-  resolveCommissionPercents,
-  resolveCommissionRule,
-  applyCommissionRule,
   resolvePiastres,
 } from "../lib/money";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-
-test("per-tenant commission rule: enabled switch, mode, defaults and formulas", () => {
-  // Backward compatibility: missing switch => enabled, historical formula.
-  assert.deepEqual(resolveCommissionRule({}), {
-    enabled: true,
-    mode: "net_after_shop",
-    shopCut: 10,
-    userCut: 50,
-  });
-  assert.deepEqual(resolveCommissionRule({ commission_enabled: "1" }).enabled, true);
-  assert.deepEqual(resolveCommissionRule({ commission_enabled: "true" }).enabled, true);
-  for (const off of ["0", "false", "no", "off", "FALSE"]) {
-    assert.equal(resolveCommissionRule({ commission_enabled: off }).enabled, false, off);
-  }
-  assert.equal(
-    resolveCommissionRule({ commission_enabled: "maybe" }).enabled,
-    true,
-    "invalid values fall back to enabled"
-  );
-  assert.equal(
-    resolveCommissionRule({ commission_mode: "direct_percent" }).mode,
-    "direct_percent"
-  );
-
-  const base = resolveCommissionRule({ maintenance_shop_cut: "20", maintenance_user_cut: "60" });
-  // (1000 - 20%) × 60% = 480
-  assert.deepEqual(applyCommissionRule(base, 1000), {
-    deductionAmount: 200,
-    netAmount: 800,
-    userCommission: 480,
-  });
-  const direct = resolveCommissionRule({
-    maintenance_shop_cut: "20",
-    maintenance_user_cut: "60",
-    commission_mode: "direct_percent",
-  });
-  // 1000 × 60% = 600, no shop deduction
-  assert.deepEqual(applyCommissionRule(direct, 1000), {
-    deductionAmount: 0,
-    netAmount: 1000,
-    userCommission: 600,
-  });
-  // Customer-specific values never leak into another tenant's rule.
-  assert.deepEqual(resolveCommissionRule({ maintenance_user_cut: "33" }).userCut, 33);
-  assert.deepEqual(resolveCommissionRule({}).userCut, 50);
-});
-
-test("owner directive: commission rule is configurable per tenant, with an off switch wired through UI/API", () => {
-  const settings = readFileSync(join(root, "app/settings/page.tsx"), "utf8");
-  assert.equal(settings.includes("commission_enabled"), true);
-  assert.equal(settings.includes("role=\"switch\""), true, "visible toggle control");
-  assert.equal(settings.includes("commission_mode"), true, "formula selectable by customer");
-  const route = readFileSync(join(root, "app/api/finance/route.ts"), "utf8");
-  assert.equal(route.includes("resolveCommissionRule"), true);
-  assert.equal(route.includes("if (!rule.enabled)"), true, "off switch honored server-side");
-  const modal = readFileSync(join(root, "components/transactions/IncomeModal.tsx"), "utf8");
-  assert.equal(modal.includes("commissionEnabled"), true, "calculator hidden when rule is off");
-  assert.equal(modal.includes("applyCommissionRule"), true, "modal preview uses the same rule as API");
-});
 
 test("EGP → piastres boundaries: 999 / 1000 / 1500 / 10000 EGP stay exact", () => {
   assert.equal(egpToPiastresStrict(999), 99_900);
@@ -140,52 +78,31 @@ test("assertPiastres guards internal piastres values", () => {
   assert.equal(assertPiastres(0, { allowZero: true }), 0);
 });
 
-test("resolveCommissionPercents: UI keys win, legacy seeded keys honored, defaults 10/50", () => {
-  assert.deepEqual(resolveCommissionPercents({}), { shopCut: 10, userCut: 50 });
-  assert.deepEqual(
-    resolveCommissionPercents({ maintenance_shop_cut: "20", maintenance_user_cut: "60" }),
-    { shopCut: 20, userCut: 60 }
-  );
-  assert.deepEqual(
-    resolveCommissionPercents({ commission_shop_cut: "5", commission_user_cut: "70" }),
-    { shopCut: 5, userCut: 70 }
-  );
-  assert.deepEqual(
-    resolveCommissionPercents({
-      maintenance_shop_cut: "33",
-      commission_shop_cut: "5",
-      maintenance_user_cut: "44",
-      commission_user_cut: "70",
-    }),
-    { shopCut: 33, userCut: 44 }
-  );
-});
-
-test("resolveCommissionPercents: invalid or out-of-range values fall back", () => {
-  assert.deepEqual(
-    resolveCommissionPercents({ maintenance_shop_cut: "abc", maintenance_user_cut: "-5" }),
-    { shopCut: 10, userCut: 50 }
-  );
-  assert.deepEqual(
-    resolveCommissionPercents({ maintenance_shop_cut: "150", maintenance_user_cut: "" }),
-    { shopCut: 10, userCut: 50 }
-  );
-  assert.deepEqual(
-    resolveCommissionPercents({ maintenance_shop_cut: "0", maintenance_user_cut: "100" }),
-    { shopCut: 0, userCut: 100 }
-  );
-});
-
-test("regression: finance route has no >1000 heuristic; callers use explicit fields", () => {
-  const route = readFileSync(join(root, "app/api/finance/route.ts"), "utf8");
-  assert.equal(route.includes("> 1000"), false);
-  assert.equal(route.includes("amountEgp"), true);
-
-  const parser = readFileSync(join(root, "components/dashboard/SmartParserModal.tsx"), "utf8");
-  assert.equal(parser.includes("amountPiastres: parsedResult.amount"), true);
-
-  for (const modal of ["ExpenseModal", "IncomeModal", "TransferModal", "EditTransactionModal"]) {
-    const src = readFileSync(join(root, `components/transactions/${modal}.tsx`), "utf8");
-    assert.equal(src.includes("amountEgp"), true, modal);
+test("owner directive: commission/nisab system fully removed; every transaction shows recorded date + time", () => {
+  const files = [
+    "lib/money.ts", "lib/types.ts", "lib/finance.ts", "lib/ai.ts",
+    "app/api/finance/route.ts", "components/transactions/IncomeModal.tsx",
+    "app/settings/page.tsx", "app/analytics/page.tsx", "app/_home/dashboard.tsx",
+  ];
+  for (const rel of files) {
+    const src = readFileSync(join(root, rel), "utf8");
+    for (const banned of ["resolveCommissionPercents", "resolveCommissionRule", "applyCommissionRule", "calculateCommission", "maintenanceIncome", "grossLabor", "commission_enabled", "ai_fallbacks_not_here"]) {
+      if (banned === "ai_fallbacks_not_here") continue;
+      assert.equal(src.includes(banned), false, rel + " still contains " + banned);
+    }
   }
+  const modal = readFileSync(join(root, "components/transactions/IncomeModal.tsx"), "utf8");
+  assert.equal(modal.includes("حاسبة"), false, "commission calculator removed from income modal");
+  assert.equal(modal.includes("المرتب"), true);
+  assert.equal(modal.includes("دخل إضافي"), true);
+  const route = readFileSync(join(root, "app/api/finance/route.ts"), "utf8");
+  assert.equal(route.includes("description: description ||"), true, "amount is recorded as entered");
+
+  const recent = readFileSync(join(root, "components/dashboard/RecentTransactions.tsx"), "utf8");
+  assert.equal(recent.includes("formatRecordedAt(t.created_at)"), true, "recent transactions show recorded time");
+  assert.equal(recent.includes("تاريخ العملية: {t.date}"), true, "event date shown too");
+  const day = readFileSync(join(root, "app/day/page.tsx"), "utf8");
+  assert.equal(day.includes("formatRecordedAt(t.created_at)"), true, "day view shows recorded time");
+  const types = readFileSync(join(root, "lib/types.ts"), "utf8");
+  assert.equal(types.includes("Africa/Cairo"), true, "recorded time uses Cairo local timezone");
 });

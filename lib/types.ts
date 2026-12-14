@@ -36,7 +36,6 @@ export interface MonthlySummary {
   income: number;
   expense: number;
   net: number;
-  maintenanceIncome: number;
   salaryIncome: number;
   otherIncome: number;
 }
@@ -213,29 +212,8 @@ export function formatEgp(piastres: number, withSymbol = true): string {
   return withSymbol ? `${formatted} ج.م` : formatted;
 }
 
-// General commission formula: (grossAmount - deduction) * userCutPercent
-export function calculateCommission(
-  grossAmount: number,
-  deductionPercent = 10,
-  userCutPercent = 50
-) {
-  const shopDeduction = grossAmount * (deductionPercent / 100);
-  const netLabor = grossAmount - shopDeduction;
-  const userCommission = netLabor * (userCutPercent / 100);
-  return {
-    grossAmount,
-    deductionAmount: Math.round(shopDeduction * 100) / 100,
-    netAmount: Math.round(netLabor * 100) / 100,
-    userCommission: Math.round(userCommission * 100) / 100,
-    // Aliases for full backward compatibility
-    grossLabor: grossAmount,
-    shopDeduction: Math.round(shopDeduction * 100) / 100,
-    netLabor: Math.round(netLabor * 100) / 100,
-  };
-}
-
-// Backward compatibility alias
-export const calculateMaintenanceCommission = calculateCommission;
+// NOTE: commission/nisab formulas removed by owner directive (2026-12-14).
+// No gross/deduction/net/user-cut calculation exists in the product anymore.
 
 /** Format a Date as local YYYY-MM-DD (never UTC-shifted by toISOString). */
 export function formatLocalDateString(date: Date): string {
@@ -248,6 +226,21 @@ export function formatLocalDateString(date: Date): string {
 // Get today's local date in YYYY-MM-DD
 export function getTodayDateString(): string {
   return formatLocalDateString(new Date());
+}
+
+/**
+ * Human-readable "recorded at" stamp for a transaction's created_at.
+ * `date` is the day the money event happened (chosen by the user);
+ * `created_at` is when the row was actually saved. Showing both lets the
+ * customer distinguish "I spent on Monday" from "I logged it on Tuesday".
+ */
+export function formatRecordedAt(createdAt?: string | null): string {
+  if (!createdAt) return "—";
+  const d = new Date(createdAt);
+  if (isNaN(d.getTime())) return "—";
+  const day = d.toLocaleDateString("ar-EG", { day: "numeric", month: "short", timeZone: "Africa/Cairo" });
+  const time = d.toLocaleTimeString("ar-EG", { hour: "2-digit", minute: "2-digit", timeZone: "Africa/Cairo" });
+  return `${day} · ${time}`;
 }
 
 /** Add (or subtract) days to a YYYY-MM-DD string using local calendar math. */

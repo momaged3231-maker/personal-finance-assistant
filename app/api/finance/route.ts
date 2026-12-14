@@ -44,7 +44,7 @@ import {
   setCategoryBudget,
   generateWhatsAppSummaryText,
 } from "@/lib/finance";
-import { assertPiastres, applyCommissionRule, egpToPiastresStrict, resolveCommissionRule, resolvePiastres } from "@/lib/money";
+import { assertPiastres, egpToPiastresStrict, resolvePiastres } from "@/lib/money";
 
 /**
  * Canonical amount contract (see lib/money.ts):
@@ -219,31 +219,14 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === "create_income") {
-      const { description, category, accountId, date, grossLabor } = body;
-
-      let finalDesc = description;
-      let piastres: number;
-
-      // Per-tenant commission rule (owner configurability): each customer
-      // stores their own percentages, formula and on/off switch. When the
-      // rule is OFF, grossLabor is recorded as-is — no auto derivation.
-      if (grossLabor != null && grossLabor !== "") {
-        if (egpToPiastresStrict(grossLabor) <= 0) throw new RangeError("إجمالي الشغل يجب أن يكون أكبر من صفر");
-        const rule = resolveCommissionRule(await getSettings(userId));
-        if (!rule.enabled) {
-          piastres = egpToPiastresStrict(grossLabor);
-          finalDesc = description || "إيراد عمولة";
-        } else {
-          const comm = applyCommissionRule(rule, Number(grossLabor));
-          piastres = resolvePiastres({ amountEgp: comm.userCommission }, AMOUNT_FIELDS);
-          finalDesc = `${description || "إيراد عمولة"} (إجمالي: ${grossLabor} - عمولة: ${comm.userCommission})`;
-        }
-      } else {
-        piastres = resolvePiastres(body, AMOUNT_FIELDS);
-      }
+      // Commission/nisab system removed by owner directive (2026-12-14):
+      // the entered amount is the recorded amount, full stop. No formula,
+      // no deduction, no automatic derivation from any other field.
+      const { description, category, accountId, date } = body;
+      const piastres = resolvePiastres(body, AMOUNT_FIELDS);
       const transaction = await createIncome({
         amount: piastres,
-        description: finalDesc || "دخل",
+        description: description || "دخل",
         category: category || "دخل إضافي",
         accountId: Number(accountId),
         date,

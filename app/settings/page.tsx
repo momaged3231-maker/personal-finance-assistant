@@ -14,7 +14,6 @@ import {
   Trash2,
   AlertTriangle,
   Loader2,
-  Calculator,
   Bell,
 } from "lucide-react";
 import { formatEgp, Account } from "@/lib/types";
@@ -41,10 +40,6 @@ export default function SettingsPage() {
 
   // Financial Settings
   const [salary, setSalary] = useState("12000");
-  const [shopCut, setShopCut] = useState("10");
-  const [userCut, setUserCut] = useState("50");
-  const [commissionEnabled, setCommissionEnabled] = useState(true);
-  const [commissionMode, setCommissionMode] = useState<"net_after_shop" | "direct_percent">("net_after_shop");
   const [currency, setCurrency] = useState("ج.م");
 
   // Per-user memory notes (what the assistant knows about THIS user)
@@ -82,14 +77,6 @@ export default function SettingsPage() {
 
     const s = data.settings || {};
     if (s.monthly_salary) setSalary(s.monthly_salary);
-    if (s.maintenance_shop_cut) setShopCut(s.maintenance_shop_cut);
-    if (s.maintenance_user_cut) setUserCut(s.maintenance_user_cut);
-    if (s.commission_enabled !== undefined) {
-      setCommissionEnabled(!["0", "false", "no", "off"].includes(String(s.commission_enabled).toLowerCase()));
-    }
-    if (s.commission_mode === "direct_percent" || s.commission_mode === "net_after_shop") {
-      setCommissionMode(s.commission_mode);
-    }
     if (s.currency_symbol) setCurrency(s.currency_symbol);
     if (s.assistant_memory !== undefined) setMemoryNotes(s.assistant_memory);
   }
@@ -185,17 +172,6 @@ export default function SettingsPage() {
       notify("حدث خطأ أثناء الحفظ", "error");
     }
     return false;
-  }
-
-  async function handleToggleCommission(next: boolean) {
-    const previous = commissionEnabled;
-    setCommissionEnabled(next); // optimistic UI
-    const ok = await handleSaveSetting(
-      "commission_enabled",
-      next ? "1" : "0",
-      next ? "تم تشغيل قواعد العمولة" : "تم إيقاف العمولة والنسب التلقائية — الدخول يُسجل كما أدخلته"
-    );
-    if (!ok) setCommissionEnabled(previous);
   }
 
   // Save personal info (name / phone)
@@ -424,7 +400,7 @@ export default function SettingsPage() {
         <div className="glass-card p-6 rounded-3xl space-y-6">
           <h2 className="text-base font-bold text-white flex items-center gap-2">
             <Coins className="w-5 h-5 text-emerald-400" />
-            إعدادات الراتب وقواعد حساب العمولات والنسب
+            إعدادات الراتب والدخل
           </h2>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -472,110 +448,6 @@ export default function SettingsPage() {
             </div>
           </div>
 
-          {/* General Commission Settings */}
-          <div className="p-5 rounded-2xl bg-emerald-950/20 border border-emerald-500/30 space-y-4">
-            <h3 className="text-sm font-bold text-emerald-300 flex items-center gap-2">
-              <Calculator className="w-4 h-4 text-emerald-400" />
-              قواعد حساب العمولة والنسب التلقائية
-            </h3>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={commissionEnabled}
-              onClick={() => handleToggleCommission(!commissionEnabled)}
-              className={`w-full flex items-center justify-between gap-3 p-3 rounded-xl border min-h-[44px] transition-all cursor-pointer ${
-                commissionEnabled
-                  ? "bg-emerald-500/10 border-emerald-500/40"
-                  : "bg-slate-800/50 border-slate-700"
-              }`}
-            >
-              <span className="flex flex-col items-start gap-0.5">
-                <span className="text-xs font-bold text-white">تفعيل العمولة والنسب التلقائية</span>
-                <span className="text-[10px] text-slate-400">
-                  {commissionEnabled ? "شغّالة — الحاسبة بتحسب نصيبك تلقائياً" : "مقفولة — المبلغ بيتسجل كما أدخلته"}
-                </span>
-              </span>
-              <span
-                className={`relative w-11 h-6 rounded-full shrink-0 transition-colors ${
-                  commissionEnabled ? "bg-emerald-500" : "bg-slate-600"
-                }`}
-              >
-                <span
-                  className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all ${
-                    commissionEnabled ? "right-0.5" : "right-[22px]"
-                  }`}
-                />
-              </span>
-            </button>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">طريقة الحساب</label>
-              <select
-                value={commissionMode}
-                onChange={(e) => setCommissionMode(e.target.value as "net_after_shop" | "direct_percent")}
-                disabled={!commissionEnabled}
-                className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:border-emerald-500 disabled:opacity-50"
-              >
-                <option value="net_after_shop">(الإجمالي − خصم المكان) × نصيبك</option>
-                <option value="direct_percent">نسبة مباشرة من الإجمالي (بدون خصم مكان)</option>
-              </select>
-            </div>
-
-            <p className="text-xs text-slate-400">
-              {commissionMode === "direct_percent"
-                ? "القاعدة المختارة: إجمالي المبلغ × نسبة نصيبك المستحق."
-                : "القاعدة المعتمدة: (المبلغ الإجمالي − نسبة خصم المكان / المحل / الشريك) × نسبة نصيبك المستحق"}
-            </p>
-
-            <div className={`grid grid-cols-1 sm:grid-cols-2 gap-4 ${commissionEnabled ? "" : "opacity-50 pointer-events-none"}`}>
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  نسبة خصم المكان / المحل / الشريك (%)
-                </label>
-                <div className="relative">
-                  <input
-                    type="number"
-                    value={shopCut}
-                    onChange={(e) => setShopCut(e.target.value)}
-                    className="w-full font-bold px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-white focus:outline-none focus:border-emerald-500"
-                  />
-                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs text-slate-400">
-                    %
-                  </span>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  نسبة نصيبك من صافي المبلغ (%)
-                </label>
-                <div className="relative">
-                  <input
-                    type="number"
-                    value={userCut}
-                    onChange={(e) => setUserCut(e.target.value)}
-                    className="w-full font-bold px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-white focus:outline-none focus:border-emerald-500"
-                  />
-                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs text-slate-400">
-                    %
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              disabled={!commissionEnabled}
-              onClick={async () => {
-                await handleSaveSetting("maintenance_shop_cut", shopCut);
-                await handleSaveSetting("commission_mode", commissionMode);
-                await handleSaveSetting("maintenance_user_cut", userCut, "تم حفظ قواعد ونسب العمولة الجديدة");
-              }}
-              className="py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs shadow-md shadow-emerald-600/20 transition-all cursor-pointer min-h-[44px]"
-            >
-              حفظ وتطبيق قواعد العمولة الجديدة
-            </button>
-          </div>
         </div>
       )}
 
@@ -720,7 +592,7 @@ export default function SettingsPage() {
               <input
                 type="text"
                 required
-                placeholder="اسم التصنيف (مثال: صيانة سيارة، فواتير كهربا...)"
+                placeholder="اسم التصنيف (مثال: إصلاح سيارة، فواتير كهربا...)"
                 value={newCatName}
                 onChange={(e) => setNewCatName(e.target.value)}
                 className="flex-1 w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:border-purple-500"
