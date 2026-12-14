@@ -1030,9 +1030,64 @@ export function notificationToAction(text: string, accounts: Account[]): ParsedA
   };
 }
 
+/**
+ * Split a message carrying several independent requests into separate
+ * requests. "سجل 75 سجائر و 50 قهوة" => ["سجل 75 سجائر", "سجل 50 قهوة"].
+ * The connector only splits before a command verb or a new money amount,
+ * so descriptions like "قهوة وشاي" stay intact.
+ */
+export function splitAssistantRequests(input: string): string[] {
+  const text = input.trim().replace(/[؛;]/g, "،");
+  if (!text) return [];
+  const parts = text
+    .split(/[،,]?\s+و\s+(?=(?:سجل|سجلي|صرفت|دخلت|جالي|قبضت|اشتريت|دفعت|ضيف|اضيف|حط|اعمل|امسح|احذف|[0-9٠-٩]))/i)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length <= 1) return [text];
+
+  const leadingVerb = text.match(/^(سجل|سجلي|صرفت|دخلت|جالي|قبضت|اشتريت|دفعت|ضيف|اضيف|حط|اعمل|امسح|احذف)/i)?.[1];
+  return parts.map((part, i) => {
+    if (i === 0 || !leadingVerb) return part;
+    // "و 50 قهوة" inherits the previous verb so the local parser sees a
+    // complete command instead of a bare amount.
+    if (/^[0-9٠-٩]/.test(part)) return `${leadingVerb} ${part}`;
+    return part;
+  });
+}
+
 // Local Egyptian Arabic Parser & Financial Query Engine
-export async function handleLocalEgyptianQuery(userPrompt: string, userId: number): Promise<AssistantResponse> {
+export async function handleLocalEgyptianQuery(
+  userPrompt: string,
+  userId: number,
+  _depth = 0
+): Promise<AssistantResponse> {
   userId = requireTenantUserId(userId);
+
+  // MULTI-REQUEST: handle every request in the message, each with its own
+  // action card. Previously only the first was returned and the rest were
+  // silently lost (the owner's report).
+  if (_depth === 0) {
+    const segments = splitAssistantRequests(userPrompt);
+    if (segments.length > 1) {
+      const results = await Promise.all(
+        segments.map((seg) => handleLocalEgyptianQuery(seg, userId, 1))
+      );
+      const actions = results.flatMap((r) =>
+        r.actions || (r.action ? [r.action] : [])
+      );
+      if (actions.length > 0) {
+        return {
+          text: results.map((r, i) => `${i + 1}) ${r.text}`).join("\n\n"),
+          actions,
+        };
+      }
+      if (results.every((r) => r.unhandledByLocal)) {
+        return { text: userPrompt, unhandledByLocal: true };
+      }
+      return { text: results.map((r) => r.text).filter(Boolean).join("\n\n") };
+    }
+  }
+
   const rawQuery = userPrompt.trim();
   const query = normalizeArabic(rawQuery);
   const accounts = await getAccounts(userId);
@@ -1344,10 +1399,6 @@ export async function handleLocalEgyptianQuery(userPrompt: string, userId: numbe
       if (/جامعية|جمعية|جامعيه|جمعيه/i.test(query)) debtKind = "gam_eya";
       else if (/مديني|عنده\s+عندي|مستحق\s+لي|دين\s+لي|بستلفني|تسدلي|مداين/i.test(query)) debtKind = "owed_to_me";
 
-      const pair = debtPairs[0];
-      const effectiveName = pair ? pair.person : personName;
-      const effectiveAmount = pair ? pair.amount : amountNum;
-
       let dueDate: string | undefined;
       const dueMatch = query.match(/بعد\s+(\d{1,3})\s*يوم/i);
       if (dueMatch) {
@@ -1355,31 +1406,44 @@ export async function handleLocalEgyptianQuery(userPrompt: string, userId: numbe
         d.setDate(d.getDate() + Number(dueMatch[1]));
         dueDate = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
       }
-      const desc = `دين${effectiveName ? `: ${effectiveName}` : ""}`;
       const kindLabel = debtKind === "gam_eya" ? "جامعية (جمعية)" : debtKind === "owed_to_me" ? "دين مستحق لك" : "دين عليك";
-      const extraPairs = debtPairs.length > 1 ? `\nℹ️ في كمان ${debtPairs.length - 1} دين في رسالتك — هسجلهم واحد واحد، قولي «هيا» واكتب التالي.` : "";
+      // Every person in "سجل 3 ديون: لمحمد 500 ولأحمد 300" gets their OWN
+      // action card — no more "write the next one" and silent data loss.
+      const entries = debtPairs.length > 1
+        ? debtPairs
+        : [{ person: personName, amount: amountNum }];
+      const actions = entries
+        .filter((e) => e && e.amount > 0)
+        .map((e) => {
+          const desc = `دين${e.person ? `: ${e.person}` : ""}`;
+          return {
+            type: "debt_create" as const,
+            amount: egpToPiastresForAction(e.amount),
+            amountEgp: e.amount,
+            description: desc,
+            category: "ديون وقروض",
+            accountId: cashAcc.id,
+            accountName: cashAcc.name,
+            personName: e.person,
+            debtKind,
+            dueDate,
+            requiresConfirmation: true,
+            confirmationMessage:
+              `${kindLabel} 💳\n` +
+              `💵 ${e.amount} جنيه\n` +
+              `📝 ${desc}\n` +
+              `${dueDate ? `📅 مستحق: ${dueDate}\n` : ""}` +
+              `تأكيد الحفظ؟`,
+          };
+        });
+      if (actions.length === 0) {
+        return { text: "مفيش مبالغ واضحة في الديون اللي كتبتها — اكتبها زي «لمحمد 500 ولأحمد 300»." };
+      }
       return {
-        text: "وصلني، جاهز أسجل الدين:",
-        action: {
-          type: "debt_create",
-          amount: egpToPiastresForAction(effectiveAmount),
-          amountEgp: effectiveAmount,
-          description: desc,
-          category: "ديون وقروض",
-          accountId: cashAcc.id,
-          accountName: cashAcc.name,
-          personName: effectiveName,
-          debtKind,
-          dueDate,
-          requiresConfirmation: true,
-          confirmationMessage:
-            `${kindLabel} 💳\n` +
-            `💵 ${effectiveAmount} جنيه\n` +
-            `📝 ${desc}\n` +
-            `${dueDate ? `📅 مستحق: ${dueDate}\n` : ""}` +
-            (extraPairs ? extraPairs.trim() + "\n" : "") +
-            `تأكيد الحفظ؟`,
-        },
+        text: actions.length > 1
+          ? `وصلني، عندك ${actions.length} ديون — جاهز أسجلهم، أكّد كل واحد في بطاقته:`
+          : "وصلني، جاهز أسجل الدين:",
+        actions,
       };
     } else {
       return {
