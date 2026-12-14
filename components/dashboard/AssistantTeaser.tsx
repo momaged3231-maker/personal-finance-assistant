@@ -13,13 +13,13 @@ export default function AssistantTeaser() {
 
   return (
     <div className="glass-panel p-5 rounded-3xl relative overflow-hidden border border-indigo-500/20 bg-gradient-to-br from-indigo-950/30 via-slate-900/60 to-blue-950/20">
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-3.5">
+      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4">
+        <div className="flex items-center gap-3.5 min-w-0 flex-1">
           <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-indigo-500 to-blue-500 flex items-center justify-center text-white shadow-lg shadow-indigo-500/30">
             <Bot className="w-6 h-6" />
           </div>
-          <div>
-            <div className="flex items-center gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
               <h3 className="text-base font-bold text-white">المساعد المالي الذكي</h3>
               <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/30 flex items-center gap-1">
                 <Sparkles className="w-3 h-3" />

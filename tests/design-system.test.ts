@@ -69,6 +69,21 @@ test("responsive: mobile bottom bar uses 5 primary tabs + more menu; quick actio
   assert.equal(actions.includes("sm:flex-row"), true, "smart-parser bar stacks on mobile");
 });
 
+test("responsive: smart-parser and assistant teaser stretch on mobile (no vertical text wrap)", () => {
+  const quick = readFileSync(join(root, "components/dashboard/QuickActions.tsx"), "utf8");
+  assert.equal(quick.includes("items-stretch sm:items-center"), true, "no items-start collapse on mobile");
+  assert.equal(quick.includes("w-full sm:w-auto sm:flex-1"), true, "text span fills mobile width");
+  assert.equal(quick.includes("whitespace-nowrap"), true, "badge stays on one line");
+
+  const teaser = readFileSync(join(root, "components/dashboard/AssistantTeaser.tsx"), "utf8");
+  assert.equal(teaser.includes("items-stretch sm:items-center"), true);
+  assert.equal(teaser.includes("min-w-0 flex-1"), true);
+
+  const css = readFileSync(join(root, "app/globals.css"), "utf8");
+  assert.equal(css.includes(".glass-card,"), true, "legacy card classes are now defined");
+  assert.equal(css.includes(".glass-panel"), true);
+});
+
 test("design system: super-admin stats use bento cards; landing uses warm palette", () => {
   const superAdmin = readFileSync(join(root, "app/super-admin/page.tsx"), "utf8");
   assert.equal((superAdmin.match(/bento-card/g) || []).length >= 3, true, "stats grid + two summary panels");
