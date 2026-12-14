@@ -5,17 +5,11 @@ import {
   Target,
   Plus,
   ShieldCheck,
-  TrendingUp,
-  DollarSign,
-  Calendar,
-  Sparkles,
   Trash2,
   CheckCircle,
-  AlertTriangle,
-  ArrowRight,
   Clock,
 } from "lucide-react";
-import { formatEgp, egpToPiastres, SavingsGoalItem } from "@/lib/types";
+import { formatEgp, SavingsGoalItem } from "@/lib/types";
 
 function goalStartLabel(createdAt: string): string {
   const start = new Date(createdAt);

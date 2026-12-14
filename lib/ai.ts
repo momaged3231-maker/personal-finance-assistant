@@ -18,7 +18,6 @@ import {
   piastresToEgp,
   gamEyaFreqLabel,
   gamEyaFreqAdvLabel,
-  gamEyaInstallmentFreqLabel,
   gamEyaPeriodUnit,
   gamEyaPeriodUnitPlural,
 } from "./finance";
@@ -133,13 +132,6 @@ export async function getProviderChain(userId: number): Promise<Array<AiProvider
     // Malformed fallbacks config — primary only.
   }
   return chain;
-}
-
-// Errors meaning "this provider can't serve right now" → try the next one.
-function isProviderFailure(msg: string): boolean {
-  return /401|402|404|429|500|502|503|credits|quota|insufficient|payment|rate.?limit|model.*not found|unknown model|invalid.*key|unauthorized|timeout|aborted|fetch failed|ECONN|ENOTFOUND/i.test(
-    msg
-  );
 }
 
 export interface ChatFallbackResult {
@@ -743,7 +735,6 @@ export async function getSmartBrief(userId: number): Promise<string> {
   const today = await getDailySummary(undefined, userId);
   const month = await getMonthlySummary(undefined, userId);
   const accounts = await getAccounts(userId);
-  const ov = await getObligationsOverview(userId);
   const upcoming = await getUpcomingBills(userId, 14);
   const debts = await getDebts(userId);
   const goals = await getSavingsGoals(userId);
@@ -1422,7 +1413,6 @@ export async function handleLocalEgyptianQuery(userPrompt: string, userId: numbe
         text: `تمام، الدين ده باقي منه ${formatEgp(remaining)} — قولي المبلغ اللي هتدفعه.`,
       };
     }
-    const paidAfter = (Number(target.paid_amount) || 0) + egpToPiastresForAction(amountNum);
     return {
       text: "تمام، هسجل الدفعة دي:",
       action: {

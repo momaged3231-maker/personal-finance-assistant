@@ -17,11 +17,9 @@ import {
   Printer,
   Users,
   Target,
-  Sparkles,
   ArrowUpRight,
-  TrendingUp,
 } from "lucide-react";
-import { Account, Transaction, formatEgp } from "@/lib/types";
+import { Account, Transaction } from "@/lib/types";
 import { resolveCommissionPercents } from "@/lib/money";
 
 interface DashboardData {

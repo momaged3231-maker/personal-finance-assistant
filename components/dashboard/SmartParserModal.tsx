@@ -1,8 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { Sparkles, MessageSquare, Check, X, ArrowDownRight, ArrowUpRight, Copy, AlertCircle } from "lucide-react";
-import { formatEgp, piastresToEgp, Account, getTodayDateString } from "@/lib/types";
+import { Sparkles, Check, X, AlertCircle } from "lucide-react";
+import { formatEgp, Account, getTodayDateString } from "@/lib/types";
 
 interface SmartParserModalProps {
   isOpen: boolean;

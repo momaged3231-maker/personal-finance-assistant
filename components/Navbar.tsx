@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import {
   LayoutDashboard,
   CalendarDays,
@@ -17,8 +17,6 @@ import {
   UserPlus,
   ShieldAlert,
   ArrowLeft,
-  Crown,
-  Zap,
   Receipt,
 } from "lucide-react";
 import { UserRecord } from "@/lib/types";
@@ -40,7 +38,6 @@ const LANDING_LINKS = [
 
 export default function Navbar() {
   const pathname = usePathname();
-  const router = useRouter();
   const [session, setSession] = useState<SessionData | null>(null);
 
   // Guest marketing mode: light theme, clean CTAs (works at / and /landing)

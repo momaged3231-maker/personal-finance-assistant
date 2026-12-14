@@ -10,11 +10,9 @@ import {
   User,
   Phone,
   ArrowRight,
-  ShieldCheck,
   CheckCircle2,
   AlertCircle,
   Loader2,
-  Zap,
   Crown,
 } from "lucide-react";
 import GoogleAuthButton from "@/components/GoogleAuthButton";

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { X, Check, Edit3, ArrowUpLeft, ArrowDownRight, ArrowLeftRight } from "lucide-react";
+import { X, Check, Edit3 } from "lucide-react";
 import { Transaction, Account, piastresToEgp, getTodayDateString } from "@/lib/types";
 
 interface EditTransactionModalProps {

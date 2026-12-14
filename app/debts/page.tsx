@@ -5,15 +5,11 @@ import {
   Users,
   Plus,
   CheckCircle2,
-  Clock,
   ArrowUpRight,
   ArrowDownLeft,
   Trash2,
-  DollarSign,
   AlertCircle,
   Calendar,
-  Sparkles,
-  Wallet,
   Pencil,
   Bell,
   CalendarClock,
@@ -111,7 +107,6 @@ export default function DebtsPage() {
     if (!formTitle) return;
     if (isStructuredGamEya(formType)) {
       if (!formInstallment || !formMonths) return;
-      const pot = parseFloat(formInstallment) * parseFloat(formMonths);
       try {
         const res = await fetch("/api/finance", {
           method: "POST",
@@ -250,7 +245,6 @@ export default function DebtsPage() {
     if (!editDebt || !editTitle) return;
 
     if (editType === "gam_eya" && gamMeta[editDebt.id]) {
-      const pot = parseFloat(editInstallment) * parseFloat(editMonths);
       try {
         const res = await fetch("/api/finance", {
           method: "POST",
@@ -375,7 +369,6 @@ export default function DebtsPage() {
     let label = d.title;
 
     if (d.type === "gam_eya" && gamSchedules[d.id]?.length) {
-      const meta = gamMeta[d.id];
       const next = gamSchedules[d.id].find((inst) => !inst.paid && inst.dueDate && daysDiff(inst.dueDate) <= 14);
       const receiptDue = d.due_date && daysDiff(String(d.due_date)) <= 14 ? String(d.due_date) : undefined;
       if (next) {
