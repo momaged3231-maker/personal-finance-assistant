@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { X, ArrowDownRight, Check, Sparkles } from "lucide-react";
+import { X, ArrowDownRight, Check } from "lucide-react";
 import { getTodayDateString } from "@/lib/types";
 
 interface Account {

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
@@ -276,14 +276,29 @@ test("owner directive regression: finance settings endpoint blocks/strips AI key
   assert.equal(ai.includes("aiTone ? `"), true, "tone is actually injected into the prompt");
 });
 
-test("owner directive UI: AI/providers tabs render only for super admin; personal memory stays customer-owned", () => {
+test("simplification: AI/providers/knowledge live only in /super-admin; customer settings keep only their own memory", () => {
   const settings = readFileSync(join(root, "app/settings/page.tsx"), "utf8");
-  assert.equal(settings.includes('activeTab === "providers" && isSuperAdmin'), true);
-  assert.equal(settings.includes('activeTab === "ai" && isSuperAdmin'), true);
-  assert.equal(settings.includes('activeTab === "providers" && isAdmin'), false);
+  assert.equal(settings.includes("ProvidersTab"), false, "providers UI removed from customer settings");
+  assert.equal(settings.includes('"ai" | "providers"'), false, "ai/providers tabs removed from settings");
+  assert.equal(settings.includes('activeTab === "ai"'), false);
+  assert.equal(settings.includes('activeTab === "providers"'), false);
   // The customer's own assistant-memory notes remain available in Personal tab:
   assert.equal(settings.includes("ذاكرة المساعد عني"), true);
   assert.equal(settings.includes("assistant_memory"), true);
+
+  const superAdmin = readFileSync(join(root, "app/super-admin/page.tsx"), "utf8");
+  assert.equal(superAdmin.includes("<ProvidersTab"), true, "providers managed from the Super Admin console");
+  assert.equal(superAdmin.includes("<KnowledgeManager"), true, "knowledge curation in the Super Admin console");
+  assert.equal(superAdmin.includes("الأجهزة المحظورة"), true, "blocked-device management absorbed");
+  assert.equal(superAdmin.includes("تخصيص اشتراك"), true, "custom subscription editor absorbed");
+  assert.equal(superAdmin.includes("شخصية المساعد والمحادثة"), true, "persona/tone form absorbed");
+  assert.equal(superAdmin.includes('href="/admin"'), false, "legacy panel link removed");
+
+  // Legacy panel gone; /admin redirects to the single console.
+  assert.equal(existsSync(join(root, "app/admin/page.tsx")), false, "old /admin page deleted");
+  const proxy = readFileSync(join(root, "proxy.ts"), "utf8");
+  assert.equal(proxy.includes('pathname === "/admin"'), true, "proxy redirects /admin");
+  assert.equal(proxy.includes('"/super-admin"'), true);
 });
 
 test("owner directive: AI provider keys never reach the browser (redaction + presence metadata)", async () => {

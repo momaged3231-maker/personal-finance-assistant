@@ -6,8 +6,6 @@ import {
   ArrowUpLeft,
   ArrowDownRight,
   ArrowLeftRight,
-  TrendingUp,
-  TrendingDown,
   Trash2,
   Pencil,
   ChevronRight,

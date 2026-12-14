@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import ProvidersTab from "@/components/ProvidersTab";
+import KnowledgeManager from "@/components/KnowledgeManager";
 
 interface AdminUser {
   id: number;
@@ -26,8 +28,17 @@ interface AuditRow {
   created_at?: string;
 }
 
+interface BlockedDeviceRow {
+  id?: number;
+  device_id?: string;
+  ip_address?: string | null;
+  reason?: string | null;
+  blocked_at?: string;
+}
+
 interface AdminData {
   users: AdminUser[];
+  blockedDevices?: BlockedDeviceRow[];
   stats: {
     totalUsers: number;
     activeSubscriptions: number;
@@ -52,6 +63,8 @@ export default function SuperAdminPage() {
   const [message, setMessage] = useState<{ text: string; type: "success" | "error" } | null>(null);
   const [query, setQuery] = useState("");
   const [settingsDraft, setSettingsDraft] = useState<Record<string, string>>({});
+  const [personaDraft, setPersonaDraft] = useState({ name: "صحبي", persona: "", tone: "egyptian" });
+  const [deviceIdDraft, setDeviceIdDraft] = useState("");
 
   const notify = (text: string, type: "success" | "error" = "success") => {
     setMessage({ text, type });
@@ -69,6 +82,12 @@ export default function SuperAdminPage() {
       const json = (await res.json()) as AdminData;
       setData(json);
       setSettingsDraft(json.systemSettings || {});
+      const sys = json.systemSettings || {};
+      setPersonaDraft({
+        name: sys.assistant_name || "صحبي",
+        persona: sys.assistant_persona || "",
+        tone: sys.ai_tone || "egyptian",
+      });
     } catch {
       notify("تعذر تحميل بيانات المنصة", "error");
     }
@@ -129,6 +148,74 @@ export default function SuperAdminPage() {
     await postAdmin({ action: "reset_password", userId: u.id, newPassword: pw, reason }, "تم تعيين كلمة المرور الجديدة");
   }
 
+  async function handleCustomSubscription(u: AdminUser) {
+    const plan = window.prompt(
+      "الخطة (free / monthly / semi-annual / annual / lifetime):",
+      u.plan || "monthly"
+    )?.trim();
+    if (!plan) return;
+    const status = window.prompt(
+      "الحالة (active / pending / expired / suspended):",
+      u.status || "active"
+    )?.trim();
+    if (!status) return;
+    const exp = window.prompt(
+      "تاريخ الانتهاء YYYY-MM-DD (اتركه فارغاً = بدون انتهاء):",
+      u.expires_at ? u.expires_at.slice(0, 10) : ""
+    )?.trim();
+    let expiresAt: string | null = null;
+    if (exp) {
+      const d = new Date(exp + "T23:59:59");
+      if (isNaN(d.getTime())) {
+        notify("صيغة التاريخ غير صحيحة — استخدم YYYY-MM-DD", "error");
+        return;
+      }
+      expiresAt = d.toISOString();
+    }
+    const reason = promptReason("تخصيص اشتراك العميل يدوياً");
+    if (!reason) return;
+    await postAdmin(
+      { action: "update_subscription", userId: u.id, plan, status, expiresAt, reason },
+      "تم تحديث اشتراك العميل"
+    );
+  }
+
+  async function handleSavePersona() {
+    const reason = promptReason("تحديث شخصية المساعد والمحادثة");
+    if (!reason) return;
+    const pairs: Array<[string, string]> = [
+      ["assistant_name", personaDraft.name.trim() || "صحبي"],
+      ["assistant_persona", personaDraft.persona.trim()],
+      ["ai_tone", personaDraft.tone],
+    ];
+    for (const [key, value] of pairs) {
+      const ok = await postAdmin(
+        { action: "update_system_setting", key, value, description: key, reason },
+        `تم حفظ ${key}`
+      );
+      if (!ok) return;
+    }
+  }
+
+  async function handleUnblockDevice(deviceId: string) {
+    const reason = promptReason("إلغاء حظر الجهاز");
+    if (!reason) return;
+    await postAdmin({ action: "unblock_device", deviceId, reason }, "تم إلغاء حظر الجهاز");
+  }
+
+  async function handleBlockDevice() {
+    const deviceId = deviceIdDraft.trim();
+    if (!deviceId) {
+      notify("اكتب معرّف الجهاز أولاً", "error");
+      return;
+    }
+    const reason = promptReason("حظر جهاز");
+    if (!reason) return;
+    if (await postAdmin({ action: "block_device", deviceId, reason }, "تم حظر الجهاز")) {
+      setDeviceIdDraft("");
+    }
+  }
+
   async function handleSetRole(u: AdminUser, role: string) {
     const reason = promptReason(`تعيين دور المنصة: ${role || "بدون دور"}`);
     if (!reason) return;
@@ -179,7 +266,6 @@ export default function SuperAdminPage() {
           </p>
         </div>
         <div className="flex gap-2">
-          <Link href="/admin" className={btn}>اللوحة القديمة</Link>
           <Link href="/" className={btn}>واجهة العميل</Link>
         </div>
       </header>
@@ -257,6 +343,7 @@ export default function SuperAdminPage() {
                 const reason = promptReason("تفعيل سنوي");
                 if (reason) await postAdmin({ action: "quick_grant_plan", userId: u.id, plan: "annual", days: 365, reason }, "تم تفعيل الخطة السنوية");
               }}>تفعيل سنوي</button>
+              <button disabled={!canSub} className={btn} onClick={() => handleCustomSubscription(u)}>تخصيص اشتراك</button>
               <button disabled={!canBlock} className={btn} onClick={async () => {
                 const reason = promptReason(u.is_blocked ? "إلغاء حظر" : "حظر المستخدم");
                 if (reason) await postAdmin({ action: "toggle_block_user", userId: u.id, isBlocked: !u.is_blocked, reason }, u.is_blocked ? "تم إلغاء الحظر" : "تم حظر المستخدم");
@@ -280,6 +367,94 @@ export default function SuperAdminPage() {
           {filtered.length === 0 && <p className="py-6 text-center text-sm text-slate-500">لا نتائج مطابقة</p>}
         </div>
       </section>
+
+      {/* Blocked devices (absorbed from the legacy admin panel) */}
+      {canBlock && (
+        <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
+          <h2 className="text-base font-black text-white">الأجهزة المحظورة</h2>
+          <p className="mt-1 text-[11px] text-slate-400">الأجهزة المحظورة تُمنع من تسجيل الدخول على مستوى الخادم. الحظر موثّق في سجل التدقيق.</p>
+          <div className="mt-3 space-y-1.5">
+            {(data.blockedDevices || []).length === 0 ? (
+              <p className="text-sm text-slate-500">لا أجهزة محظورة حالياً.</p>
+            ) : (
+              (data.blockedDevices || []).map((d, i) => (
+                <div key={String(d.id ?? d.device_id ?? i)} className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 text-[11px] text-slate-300">
+                  <span className="font-mono font-bold text-white break-all">{d.device_id || "-"}</span>
+                  <span>IP: {d.ip_address || "-"}</span>
+                  <span className="text-slate-500">{d.reason || "—"}</span>
+                  <span className="mr-auto text-slate-500">{d.blocked_at ? new Date(d.blocked_at).toLocaleString("ar-EG") : ""}</span>
+                  <button disabled={!canBlock} className={btn} onClick={() => d.device_id && handleUnblockDevice(d.device_id)}>إلغاء الحظر</button>
+                </div>
+              ))
+            )}
+          </div>
+          <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-800 pt-3">
+            <input
+              value={deviceIdDraft}
+              onChange={(e) => setDeviceIdDraft(e.target.value)}
+              placeholder="معرّف الجهاز (device_id)…"
+              dir="ltr"
+              className="min-w-[220px] flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white outline-none focus:border-rose-500"
+            />
+            <button disabled={!canBlock} className={btn} onClick={handleBlockDevice}>حظر هذا الجهاز</button>
+          </div>
+        </section>
+      )}
+
+      {/* Assistant persona/conversation (super only, absorbed from Settings) */}
+      {canSuper && (
+        <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
+          <h2 className="text-base font-black text-white">شخصية المساعد والمحادثة</h2>
+          <p className="mt-1 text-[11px] text-slate-400">اسم المساعد وتعليماته وأسلوب رده — تُحقن في رسائل المساعد لكل العملاء، وتُحفظ على السيرفر (إعدادات منصة).</p>
+          <div className="mt-3 grid gap-3 md:grid-cols-2">
+            <div>
+              <label className="block text-xs font-bold text-slate-300 mb-1">اسم المساعد</label>
+              <input
+                type="text"
+                value={personaDraft.name}
+                onChange={(e) => setPersonaDraft((p) => ({ ...p, name: e.target.value }))}
+                placeholder="صحبي"
+                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white outline-none focus:border-sky-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-300 mb-2">أسلوب رد المساعد</label>
+              <div className="grid grid-cols-3 gap-2">
+                {[
+                  { id: "egyptian", label: "🇪🇬 عامية مصرية ودودة" },
+                  { id: "formal", label: "📜 فصحى رسمية" },
+                  { id: "brief", label: "⚡ أرقام مباشرة ومختصرة" },
+                ].map((t) => (
+                  <button
+                    key={t.id}
+                    onClick={() => setPersonaDraft((p) => ({ ...p, tone: t.id }))}
+                    className={`p-2.5 rounded-xl border text-[11px] font-bold transition-all cursor-pointer ${personaDraft.tone === t.id ? "bg-sky-600/20 border-sky-500 text-sky-300" : "bg-slate-900/60 border-slate-800 text-slate-400 hover:bg-slate-800"}`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+          <div className="mt-3">
+            <label className="block text-xs font-bold text-slate-300 mb-1">تعليمات مخصصة (شخصية وأسلوب وتخصصات)</label>
+            <textarea
+              value={personaDraft.persona}
+              onChange={(e) => setPersonaDraft((p) => ({ ...p, persona: e.target.value }))}
+              placeholder="مثال: المساعد اسمه «صحبي» ويتكلم مصري بجدية في الأرقام ودودة في الكلام. متخصص في إدارة المرتب والعمولات. دايماً يقترح توفير 20% من المرتب..."
+              rows={4}
+              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white outline-none focus:border-sky-500 resize-y"
+            />
+          </div>
+          <button disabled={!canSuper} className={`${btn} mt-3`} onClick={handleSavePersona}>حفظ شخصية المساعد</button>
+        </section>
+      )}
+
+      {/* AI providers (super only — keys stay on the server) */}
+      {canSuper && <ProvidersTab notify={notify} />}
+
+      {/* Knowledge base curation (super only) */}
+      {canSuper && <KnowledgeManager notify={notify} />}
 
       {/* Platform settings */}
       <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
