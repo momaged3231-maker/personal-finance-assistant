@@ -8,10 +8,71 @@ import {
   egpToPiastresStrict,
   assertPiastres,
   resolveCommissionPercents,
+  resolveCommissionRule,
+  applyCommissionRule,
   resolvePiastres,
 } from "../lib/money";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+test("per-tenant commission rule: enabled switch, mode, defaults and formulas", () => {
+  // Backward compatibility: missing switch => enabled, historical formula.
+  assert.deepEqual(resolveCommissionRule({}), {
+    enabled: true,
+    mode: "net_after_shop",
+    shopCut: 10,
+    userCut: 50,
+  });
+  assert.deepEqual(resolveCommissionRule({ commission_enabled: "1" }).enabled, true);
+  assert.deepEqual(resolveCommissionRule({ commission_enabled: "true" }).enabled, true);
+  for (const off of ["0", "false", "no", "off", "FALSE"]) {
+    assert.equal(resolveCommissionRule({ commission_enabled: off }).enabled, false, off);
+  }
+  assert.equal(
+    resolveCommissionRule({ commission_enabled: "maybe" }).enabled,
+    true,
+    "invalid values fall back to enabled"
+  );
+  assert.equal(
+    resolveCommissionRule({ commission_mode: "direct_percent" }).mode,
+    "direct_percent"
+  );
+
+  const base = resolveCommissionRule({ maintenance_shop_cut: "20", maintenance_user_cut: "60" });
+  // (1000 - 20%) × 60% = 480
+  assert.deepEqual(applyCommissionRule(base, 1000), {
+    deductionAmount: 200,
+    netAmount: 800,
+    userCommission: 480,
+  });
+  const direct = resolveCommissionRule({
+    maintenance_shop_cut: "20",
+    maintenance_user_cut: "60",
+    commission_mode: "direct_percent",
+  });
+  // 1000 × 60% = 600, no shop deduction
+  assert.deepEqual(applyCommissionRule(direct, 1000), {
+    deductionAmount: 0,
+    netAmount: 1000,
+    userCommission: 600,
+  });
+  // Customer-specific values never leak into another tenant's rule.
+  assert.deepEqual(resolveCommissionRule({ maintenance_user_cut: "33" }).userCut, 33);
+  assert.deepEqual(resolveCommissionRule({}).userCut, 50);
+});
+
+test("owner directive: commission rule is configurable per tenant, with an off switch wired through UI/API", () => {
+  const settings = readFileSync(join(root, "app/settings/page.tsx"), "utf8");
+  assert.equal(settings.includes("commission_enabled"), true);
+  assert.equal(settings.includes("role=\"switch\""), true, "visible toggle control");
+  assert.equal(settings.includes("commission_mode"), true, "formula selectable by customer");
+  const route = readFileSync(join(root, "app/api/finance/route.ts"), "utf8");
+  assert.equal(route.includes("resolveCommissionRule"), true);
+  assert.equal(route.includes("if (!rule.enabled)"), true, "off switch honored server-side");
+  const modal = readFileSync(join(root, "components/transactions/IncomeModal.tsx"), "utf8");
+  assert.equal(modal.includes("commissionEnabled"), true, "calculator hidden when rule is off");
+  assert.equal(modal.includes("applyCommissionRule"), true, "modal preview uses the same rule as API");
+});
 
 test("EGP → piastres boundaries: 999 / 1000 / 1500 / 10000 EGP stay exact", () => {
   assert.equal(egpToPiastresStrict(999), 99_900);

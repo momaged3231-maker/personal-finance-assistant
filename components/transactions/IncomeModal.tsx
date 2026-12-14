@@ -2,7 +2,8 @@
 
 import { useState, useEffect } from "react";
 import { X, ArrowUpLeft, Check, Calculator, Percent, Briefcase, PlusCircle } from "lucide-react";
-import { calculateCommission, getTodayDateString } from "@/lib/types";
+import { getTodayDateString } from "@/lib/types";
+import { applyCommissionRule, type CommissionMode, type CommissionRule } from "@/lib/money";
 
 interface Account {
   id: number;
@@ -14,9 +15,11 @@ interface IncomeModalProps {
   onClose: () => void;
   accounts: Account[];
   onSuccess: () => void;
-  /** Commission percentages from user settings (defaults: shop 10%, user 50%). */
+  /** Per-tenant commission rule from the customer's own settings. */
   shopCutPercent?: number;
   userCutPercent?: number;
+  commissionEnabled?: boolean;
+  commissionMode?: CommissionMode;
   /** User's configured monthly salary (EGP) for the salary quick-fill. */
   monthlySalary?: number;
 }
@@ -28,6 +31,8 @@ export default function IncomeModal({
   onSuccess,
   shopCutPercent = 10,
   userCutPercent = 50,
+  commissionEnabled = true,
+  commissionMode = "net_after_shop",
   monthlySalary,
 }: IncomeModalProps) {
   const [category, setCategory] = useState("عمولة");
@@ -62,13 +67,25 @@ export default function IncomeModal({
     userCommission: number;
   } | null>(null);
 
-  // Auto-calculate commission whenever grossLabor changes
+  // Auto-calculate commission whenever grossLabor changes — only when the
+  // customer has left their own commission rule enabled.
   useEffect(() => {
-    if ((category === "عمولة" || category === "صيانة") && grossLabor) {
+    if (commissionEnabled && (category === "عمولة" || category === "صيانة") && grossLabor) {
       const val = parseFloat(grossLabor);
       if (!isNaN(val) && val > 0) {
-        const result = calculateCommission(val, shopCutPercent, userCutPercent);
-        setCommDetails(result);
+        const rule: CommissionRule = {
+          enabled: true,
+          mode: commissionMode,
+          shopCut: shopCutPercent,
+          userCut: userCutPercent,
+        };
+        const result = applyCommissionRule(rule, val);
+        setCommDetails({
+          grossLabor: val,
+          shopDeduction: result.deductionAmount,
+          netLabor: result.netAmount,
+          userCommission: result.userCommission,
+        });
         setAmount(result.userCommission.toString());
       } else {
         setCommDetails(null);
@@ -76,7 +93,7 @@ export default function IncomeModal({
     } else {
       setCommDetails(null);
     }
-  }, [category, grossLabor, shopCutPercent, userCutPercent]);
+  }, [category, grossLabor, shopCutPercent, userCutPercent, commissionEnabled, commissionMode]);
 
   if (!isOpen) return null;
 
@@ -101,7 +118,10 @@ export default function IncomeModal({
           category: category === "صيانة" ? "عمولة" : category,
           accountId,
           date,
-          grossLabor: (category === "عمولة" || category === "صيانة") && grossLabor ? parseFloat(grossLabor) : undefined,
+          grossLabor:
+            commissionEnabled && (category === "عمولة" || category === "صيانة") && grossLabor
+              ? parseFloat(grossLabor)
+              : undefined,
         }),
       });
 
@@ -210,7 +230,7 @@ export default function IncomeModal({
           </div>
 
           {/* General Commission Calculator Box */}
-          {(category === "عمولة" || category === "صيانة") && (
+          {commissionEnabled && (category === "عمولة" || category === "صيانة") && (
             <div className="p-4 rounded-2xl bg-emerald-950/20 border border-emerald-500/30 space-y-3">
               <div className="flex items-center justify-between text-xs text-emerald-300 font-semibold">
                 <span className="flex items-center gap-1.5">

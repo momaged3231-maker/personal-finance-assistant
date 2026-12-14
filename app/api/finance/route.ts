@@ -25,7 +25,6 @@ import {
   resetTransactions,
   getSettings,
   updateSetting,
-  calculateMaintenanceCommission,
   parseBankNotification,
   getDebts,
   createDebt,
@@ -45,7 +44,7 @@ import {
   setCategoryBudget,
   generateWhatsAppSummaryText,
 } from "@/lib/finance";
-import { assertPiastres, egpToPiastresStrict, resolveCommissionPercents, resolvePiastres } from "@/lib/money";
+import { assertPiastres, applyCommissionRule, egpToPiastresStrict, resolveCommissionRule, resolvePiastres } from "@/lib/money";
 
 /**
  * Canonical amount contract (see lib/money.ts):
@@ -225,16 +224,20 @@ export async function POST(req: NextRequest) {
       let finalDesc = description;
       let piastres: number;
 
-      // Automatic commission calculation if grossLabor (EGP) is supplied.
-      // Percentages come from the user's own settings (Settings UI keys),
-      // falling back to the legacy seeded keys, then 10%/50% — they were
-      // previously saved but never read, so every commission used 10/50.
+      // Per-tenant commission rule (owner configurability): each customer
+      // stores their own percentages, formula and on/off switch. When the
+      // rule is OFF, grossLabor is recorded as-is — no auto derivation.
       if (grossLabor != null && grossLabor !== "") {
         if (egpToPiastresStrict(grossLabor) <= 0) throw new RangeError("إجمالي الشغل يجب أن يكون أكبر من صفر");
-        const { shopCut, userCut } = resolveCommissionPercents(await getSettings(userId));
-        const comm = calculateMaintenanceCommission(Number(grossLabor), shopCut, userCut);
-        piastres = resolvePiastres({ amountEgp: comm.userCommission }, AMOUNT_FIELDS);
-        finalDesc = `${description || "إيراد عمولة"} (إجمالي: ${grossLabor} - عمولة: ${comm.userCommission})`;
+        const rule = resolveCommissionRule(await getSettings(userId));
+        if (!rule.enabled) {
+          piastres = egpToPiastresStrict(grossLabor);
+          finalDesc = description || "إيراد عمولة";
+        } else {
+          const comm = applyCommissionRule(rule, Number(grossLabor));
+          piastres = resolvePiastres({ amountEgp: comm.userCommission }, AMOUNT_FIELDS);
+          finalDesc = `${description || "إيراد عمولة"} (إجمالي: ${grossLabor} - عمولة: ${comm.userCommission})`;
+        }
       } else {
         piastres = resolvePiastres(body, AMOUNT_FIELDS);
       }
