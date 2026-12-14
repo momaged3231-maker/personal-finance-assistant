@@ -908,6 +908,38 @@ body input::placeholder, body textarea::placeholder {
   color: #888C7E !important;
 }
 
+/* Landing page: same warm identity (was white/navy + neon green). */
+.lp-bg {
+  background:
+    radial-gradient(900px 500px at 12% -10%, rgba(169, 129, 47, 0.16), transparent 65%),
+    radial-gradient(760px 480px at 92% 8%, rgba(14, 92, 67, 0.12), transparent 62%),
+    var(--sahby-paper) !important;
+}
+.lp-orb-1 { background: rgba(169, 129, 47, 0.22) !important; }
+.lp-orb-2 { background: rgba(14, 92, 67, 0.16) !important; }
+.lp-orb-3 { background: rgba(169, 129, 47, 0.14) !important; }
+.lp-card, .lp-card-deep, .lp-card-emerald {
+  background: var(--sahby-surface) !important;
+  border-color: var(--sahby-line) !important;
+  box-shadow: 0 14px 34px -24px rgba(18, 59, 46, 0.42) !important;
+}
+.lp-card:hover { border-color: var(--sahby-gold) !important; }
+.lp-title { color: var(--sahby-ink) !important; }
+.lp-btn-primary {
+  background: var(--sahby-green) !important;
+  color: #FFFDF8 !important;
+  box-shadow: 0 14px 30px -12px rgba(14, 92, 67, 0.5) !important;
+}
+.lp-btn-ghost {
+  background: var(--sahby-surface) !important;
+  color: var(--sahby-ink) !important;
+  border-color: var(--sahby-line) !important;
+}
+.lp-quick-link { background: var(--sahby-surface) !important; color: var(--sahby-ink-soft) !important; border-color: var(--sahby-line) !important; }
+.lp-quick-link:hover { border-color: var(--sahby-gold) !important; color: var(--sahby-green) !important; }
+.lp-bubble-user { background: var(--sahby-green) !important; color: #FFFDF8 !important; border-color: var(--sahby-green) !important; }
+.lp-bubble-bot { background: var(--sahby-surface-2) !important; color: var(--sahby-ink) !important; border-color: var(--sahby-line) !important; }
+
 @media (prefers-reduced-motion: reduce) {
   .bento-card, .bento-card:hover { transition: none; }
 }

@@ -50,3 +50,30 @@ test("design system: dashboard uses the bento hero + grid; layout uses paper the
   assert.equal(existsSync(join(root, "design-system/sahby/MASTER.md")), true);
   assert.equal(existsSync(join(root, "design-system/sahby/pages/dashboard.md")), true);
 });
+
+test("responsive: mobile bottom bar uses 5 primary tabs + more menu; quick actions fit 375px", () => {
+  const nav = readFileSync(join(root, "components/Navbar.tsx"), "utf8");
+  assert.equal(nav.includes('moreOpen'), true, "more-menu state exists");
+  assert.equal(nav.includes('aria-expanded={moreOpen}'), true, "menu button announces state");
+  assert.equal(nav.includes('min-h-[44px]'), true, "touch targets >=44px");
+  assert.equal(
+    nav.includes('["/", "/day", "/debts", "/goals", "/bills"].includes(item.href)'),
+    true,
+    "exactly five primary tabs"
+  );
+  assert.equal(nav.includes("المزيد"), true);
+
+  const actions = readFileSync(join(root, "components/dashboard/QuickActions.tsx"), "utf8");
+  assert.equal(actions.includes("min-h-[48px]"), true);
+  assert.equal(actions.includes("whitespace-nowrap"), true, "labels cannot wrap/stick together");
+  assert.equal(actions.includes("sm:flex-row"), true, "smart-parser bar stacks on mobile");
+});
+
+test("design system: super-admin stats use bento cards; landing uses warm palette", () => {
+  const superAdmin = readFileSync(join(root, "app/super-admin/page.tsx"), "utf8");
+  assert.equal((superAdmin.match(/bento-card/g) || []).length >= 3, true, "stats grid + two summary panels");
+  const css = readFileSync(join(root, "app/globals.css"), "utf8");
+  for (const sel of [".lp-bg", ".lp-card", ".lp-title", ".lp-btn-primary", ".lp-bubble-user"]) {
+    assert.equal(css.includes(sel), true, sel);
+  }
+});
