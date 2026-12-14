@@ -10,12 +10,19 @@ export default function manifest(): MetadataRoute.Manifest {
     scope: "/",
     display: "standalone",
     orientation: "portrait",
-    background_color: "#090D16",
-    theme_color: "#090D16",
+    // Warm Arabic Editorial identity (see design-system/sahby/MASTER.md)
+    background_color: "#F6F1E7",
+    theme_color: "#0E5C43",
     lang: "ar",
     dir: "rtl",
     categories: ["finance", "productivity", "utilities"],
     icons: [
+      {
+        src: "/logo.svg",
+        sizes: "any",
+        type: "image/svg+xml",
+        purpose: "any",
+      },
       {
         src: "/icon-192.png",
         sizes: "192x192",

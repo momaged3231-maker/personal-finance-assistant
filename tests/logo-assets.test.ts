@@ -15,7 +15,7 @@ test("brand assets: logo + favicon set exists and is wired (layout, manifest, na
     "public/icon-192.png",
     "public/icon-512.png",
     "public/icon-maskable-512.png",
-    "public/manifest.webmanifest",
+    "app/manifest.ts",
     "scripts/export-logo.py",
   ]) {
     assert.equal(existsSync(join(root, rel)), true, rel);
@@ -32,10 +32,11 @@ test("brand assets: logo + favicon set exists and is wired (layout, manifest, na
   assert.equal(layout.includes("/apple-touch-icon.png"), true);
   assert.equal(layout.includes("/logo.svg"), true);
 
-  const manifest = readFileSync(join(root, "public/manifest.webmanifest"), "utf8");
-  const parsed = JSON.parse(manifest) as { icons?: Array<{ src: string }>; theme_color?: string };
-  assert.equal(parsed.theme_color, "#0E5C43");
-  assert.equal((parsed.icons || []).some((i) => i.src === "/icon-maskable-512.png"), true);
+  const manifest = readFileSync(join(root, "app/manifest.ts"), "utf8");
+  assert.equal(manifest.includes('theme_color: "#0E5C43"'), true, "warm green theme");
+  assert.equal(manifest.includes('background_color: "#F6F1E7"'), true, "sand paper background");
+  assert.equal(manifest.includes('src: "/logo.svg"'), true, "svg icon listed");
+  assert.equal(manifest.includes('src: "/icon-maskable-512.png"'), true);
 
   const nav = readFileSync(join(root, "components/Navbar.tsx"), "utf8");
   assert.equal(nav.includes('src="/logo.svg"'), true, "navbar shows the real logo");
