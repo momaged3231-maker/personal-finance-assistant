@@ -401,7 +401,7 @@ export default function Navbar() {
           )}
           <nav className="card-fintech bg-slate-950/95 border border-slate-800/80 rounded-2xl p-1 flex items-center gap-0.5 shadow-2xl shadow-black/80 backdrop-blur-xl">
           {links
-            .filter((item) => ["/", "/day", "/debts", "/goals", "/bills"].includes(item.href))
+            .filter((item) => ["/", "/day", "/debts", "/goals"].includes(item.href))
             .map((item) => {
             const Icon = item.icon;
             const isActive = pathname === item.href;
@@ -410,7 +410,7 @@ export default function Navbar() {
               <Link
                 key={item.href}
                 href={item.href}
-                className={`flex-1 min-w-0 flex flex-col items-center gap-0.5 py-1 px-0.5 rounded-xl transition-all duration-200 ${
+                className={`flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 py-1 px-0.5 rounded-xl min-h-[44px] transition-all duration-200 ${
                   isActive
                     ? "text-blue-400 font-bold"
                     : "text-slate-400 hover:text-slate-200"
@@ -429,7 +429,7 @@ export default function Navbar() {
           })}
           <Link
             href="/assistant"
-            className="flex-1 min-w-0 flex flex-col items-center gap-0.5 py-1 px-0.5 text-indigo-400 font-bold"
+            className="flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 py-1 px-0.5 rounded-xl min-h-[44px] text-indigo-400 font-bold"
           >
             <div className="p-1 rounded-lg bg-indigo-600/20 text-indigo-400 shrink-0">
               <Bot className="w-4 h-4" />
