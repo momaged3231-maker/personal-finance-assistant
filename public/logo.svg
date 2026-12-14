@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="صحبي">
+  <title>صحبي — لوجو الموقع</title>
+  <!-- Deep-green tile -->
+  <rect width="512" height="512" rx="112" fill="#0E5C43"/>
+  <!-- Chat bubble -->
+  <g fill="#FFFDF8">
+    <rect x="82" y="123" width="308" height="195" rx="56"/>
+    <path d="M123 308 L236 308 L123 410 Z"/>
+    <ellipse cx="180" cy="308" rx="77" ry="31"/>
+  </g>
+  <!-- Chat dots -->
+  <g fill="#0E5C43">
+    <circle cx="169" cy="220" r="19"/>
+    <circle cx="236" cy="220" r="19"/>
+    <circle cx="303" cy="220" r="19"/>
+  </g>
+  <!-- Gold coin (top-right) -->
+  <circle cx="379" cy="143" r="84" fill="#A9812F"/>
+  <circle cx="379" cy="143" r="61" fill="none" stroke="#8A6A24" stroke-width="6"/>
+  <path d="M379 118 L404 143 L379 168 L354 143 Z" fill="#8A6A24"/>
+  <!-- Signature gold underline -->
+  <rect x="82" y="440" width="348" height="10" rx="5" fill="#A9812F"/>
+</svg>
