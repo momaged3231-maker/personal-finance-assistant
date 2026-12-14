@@ -16,7 +16,7 @@ import {
   VolumeX,
   Camera,
 } from "lucide-react";
-import { ParsedAction, formatEgp } from "@/lib/types";
+import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, ParsedAction, formatEgp } from "@/lib/types";
 import { pickArabicVoice, chunkForSpeech, recognitionErrorMessage, microphoneErrorMessage } from "@/lib/voice";
 
 interface Message {
@@ -28,6 +28,8 @@ interface Message {
   actions?: ParsedAction[];
   actionStatus?: "pending" | "confirmed" | "cancelled";
   actionStatuses?: Record<number, "pending" | "confirmed" | "cancelled">;
+  /** User-adjusted type/category per action card before confirming. */
+  actionDrafts?: Record<number, { type: string; category: string }>;
   createdAt: string;
 }
 
@@ -409,12 +411,16 @@ export default function ChatBox() {
   // Handle Action Confirmation
   async function handleConfirmAction(messageId: string, action: ParsedAction, actionIndex = 0) {
     const slot = `${messageId}:${actionIndex}`;
+    const draft = messages.find((m) => m.id === messageId)?.actionDrafts?.[actionIndex];
+    const effectiveAction: ParsedAction = draft
+      ? { ...action, type: draft.type as ParsedAction["type"], category: draft.category }
+      : action;
     setConfirmingId(slot);
     try {
       const res = await fetch("/api/assistant", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ confirmAction: action }),
+        body: JSON.stringify({ confirmAction: effectiveAction }),
       });
 
       const data = await res.json();
@@ -448,6 +454,22 @@ export default function ChatBox() {
     } finally {
       setConfirmingId(null);
     }
+  }
+
+  function setActionDraft(messageId: string, actionIndex: number, patch: Partial<{ type: string; category: string }>) {
+    setMessages((prev) =>
+      prev.map((m) => {
+        if (m.id !== messageId) return m;
+        const current = m.actionDrafts?.[actionIndex] || {
+          type: m.actions?.[actionIndex]?.type || m.action?.type || "expense",
+          category: m.actions?.[actionIndex]?.category || m.action?.category || "أخرى",
+        };
+        return {
+          ...m,
+          actionDrafts: { ...(m.actionDrafts || {}), [actionIndex]: { ...current, ...patch } },
+        };
+      })
+    );
   }
 
   function handleCancelAction(messageId: string, actionIndex?: number) {
@@ -624,6 +646,12 @@ export default function ChatBox() {
                     : m.actionStatus || "pending";
                   if (status !== "pending") return null;
                   const slot = m.id + ":" + idx;
+                  const draft = m.actionDrafts?.[idx];
+                  const effType = draft?.type || a.type;
+                  const effCategory = draft?.category || a.category;
+                  const isMoneyTx = a.type === "expense" || a.type === "income";
+                  const baseCats = (effType === "income" ? INCOME_CATEGORIES : EXPENSE_CATEGORIES) as readonly string[];
+                  const catOptions = baseCats.includes(effCategory) ? [...baseCats] : [effCategory, ...baseCats];
                   return (
                     <div
                       key={m.id + "-action-" + idx}
@@ -681,9 +709,52 @@ export default function ChatBox() {
                         )}
                         <div>
                           <span className="text-slate-400 block text-[10px]">التصنيف:</span>
-                          <span className="font-semibold text-slate-300">{a.category}</span>
+                          {isMoneyTx ? (
+                            <select
+                              value={effCategory}
+                              onChange={(e) => setActionDraft(m.id, idx, { category: e.target.value })}
+                              aria-label="تصنيف العملية"
+                              className="w-full mt-1 px-2 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-slate-100 text-xs font-bold focus:outline-none focus:border-emerald-500 min-h-[36px]"
+                            >
+                              {catOptions.map((c) => (
+                                <option key={c} value={c}>{c}</option>
+                              ))}
+                            </select>
+                          ) : (
+                            <span className="font-semibold text-slate-300">{a.category}</span>
+                          )}
                         </div>
                       </div>
+
+                      {isMoneyTx && (
+                        <div className="flex items-center gap-2">
+                          <label className="text-[11px] font-bold text-slate-300 shrink-0" htmlFor={slot + "-type"}>
+                            النوع:
+                          </label>
+                          <select
+                            id={slot + "-type"}
+                            value={effType}
+                            onChange={(e) => {
+                              const t = e.target.value;
+                              setActionDraft(m.id, idx, {
+                                type: t,
+                                category: t === "income" ? "دخل إضافي" : "أخرى",
+                              });
+                            }}
+                            aria-label="نوع العملية: مصروف أم دخل"
+                            className="flex-1 px-2 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-slate-100 text-xs font-bold focus:outline-none focus:border-emerald-500 min-h-[36px]"
+                          >
+                            <option value="expense">مصروف</option>
+                            <option value="income">دخل</option>
+                          </select>
+                        </div>
+                      )}
+
+                      {a.needsTypeConfirmation && (
+                        <p className="text-[11px] font-bold text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-2.5 py-1.5">
+                          ⚠️ ده مصروف ولا دخل؟ اختار النوع والتصنيف قبل الحفظ.
+                        </p>
+                      )}
 
                       <div className="flex items-center gap-2 pt-1">
                         <button

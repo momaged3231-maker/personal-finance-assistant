@@ -1040,8 +1040,8 @@ export function splitAssistantRequests(input: string): string[] {
   const text = input.trim().replace(/[؛;]/g, "،");
   if (!text) return [];
   const parts = text
-    .split(/[،,]?\s+و\s+(?=(?:سجل|سجلي|صرفت|دخلت|جالي|قبضت|اشتريت|دفعت|ضيف|اضيف|حط|اعمل|امسح|احذف|[0-9٠-٩]))/i)
-    .map((p) => p.trim())
+    .split(/(?:\s+|^)[،,]?\s*و\s*(?=(?:سجل|سجلي|صرفت|دخلت|جالي|قبضت|اشتريت|دفعت|ضيف|اضيف|حط|اعمل|امسح|احذف|[0-9٠-٩]))/i)
+    .map((p) => p.trim().replace(/[،,؛]+\s*$/, ""))
     .filter(Boolean);
   if (parts.length <= 1) return [text];
 
@@ -1214,6 +1214,9 @@ export async function handleLocalEgyptianQuery(
       else if (/فودافون|محفظة/i.test(query)) selectedAcc = vfAcc;
 
       const piastres = egpToPiastresForAction(amountNum);
+      // Unrecognized item (e.g. "تبس", "شبسي"): the card must ask the user
+      // expense-vs-income and let them pick the category before saving.
+      const needsTypeConfirmation = category === "أخرى";
 
       return {
         text: `تمام، جاهز أسجل لك المصروف ده:`,
@@ -1223,6 +1226,7 @@ export async function handleLocalEgyptianQuery(
           amountEgp: amountNum,
           description: desc,
           category,
+          needsTypeConfirmation,
           accountId: selectedAcc.id,
           accountName: selectedAcc.name,
           requiresConfirmation: true,
