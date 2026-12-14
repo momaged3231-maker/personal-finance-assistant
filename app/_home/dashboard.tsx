@@ -20,7 +20,6 @@ import {
   ArrowUpRight,
 } from "lucide-react";
 import { Account, Transaction } from "@/lib/types";
-import { resolveCommissionRule } from "@/lib/money";
 
 interface DashboardData {
   accounts: Account[];
@@ -246,10 +245,6 @@ export default function DashboardPage() {
         onClose={() => setIsIncomeOpen(false)}
         accounts={data.accounts}
         onSuccess={fetchDashboard}
-        shopCutPercent={resolveCommissionRule(data.settings || {}).shopCut}
-        userCutPercent={resolveCommissionRule(data.settings || {}).userCut}
-        commissionEnabled={resolveCommissionRule(data.settings || {}).enabled}
-        commissionMode={resolveCommissionRule(data.settings || {}).mode}
         monthlySalary={
           data.settings?.monthly_salary && Number(data.settings.monthly_salary) > 0
             ? Number(data.settings.monthly_salary)

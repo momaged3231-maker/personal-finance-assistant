@@ -1,9 +1,8 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { X, ArrowUpLeft, Check, Calculator, Percent, Briefcase, PlusCircle } from "lucide-react";
+import { useState } from "react";
+import { X, ArrowUpLeft, Check, Briefcase, PlusCircle } from "lucide-react";
 import { getTodayDateString } from "@/lib/types";
-import { applyCommissionRule, type CommissionMode, type CommissionRule } from "@/lib/money";
 
 interface Account {
   id: number;
@@ -15,11 +14,6 @@ interface IncomeModalProps {
   onClose: () => void;
   accounts: Account[];
   onSuccess: () => void;
-  /** Per-tenant commission rule from the customer's own settings. */
-  shopCutPercent?: number;
-  userCutPercent?: number;
-  commissionEnabled?: boolean;
-  commissionMode?: CommissionMode;
   /** User's configured monthly salary (EGP) for the salary quick-fill. */
   monthlySalary?: number;
 }
@@ -29,13 +23,9 @@ export default function IncomeModal({
   onClose,
   accounts,
   onSuccess,
-  shopCutPercent = 10,
-  userCutPercent = 50,
-  commissionEnabled = true,
-  commissionMode = "net_after_shop",
   monthlySalary,
 }: IncomeModalProps) {
-  const [category, setCategory] = useState("عمولة");
+  const [category, setCategory] = useState("دخل إضافي");
   const [amount, setAmount] = useState("");
   const [description, setDescription] = useState("");
   const [accountId, setAccountId] = useState(
@@ -58,43 +48,6 @@ export default function IncomeModal({
     }
   }
 
-  // Commission calculation state
-  const [grossLabor, setGrossLabor] = useState("");
-  const [commDetails, setCommDetails] = useState<{
-    grossLabor: number;
-    shopDeduction: number;
-    netLabor: number;
-    userCommission: number;
-  } | null>(null);
-
-  // Auto-calculate commission whenever grossLabor changes — only when the
-  // customer has left their own commission rule enabled.
-  useEffect(() => {
-    if (commissionEnabled && (category === "عمولة" || category === "صيانة") && grossLabor) {
-      const val = parseFloat(grossLabor);
-      if (!isNaN(val) && val > 0) {
-        const rule: CommissionRule = {
-          enabled: true,
-          mode: commissionMode,
-          shopCut: shopCutPercent,
-          userCut: userCutPercent,
-        };
-        const result = applyCommissionRule(rule, val);
-        setCommDetails({
-          grossLabor: val,
-          shopDeduction: result.deductionAmount,
-          netLabor: result.netAmount,
-          userCommission: result.userCommission,
-        });
-        setAmount(result.userCommission.toString());
-      } else {
-        setCommDetails(null);
-      }
-    } else {
-      setCommDetails(null);
-    }
-  }, [category, grossLabor, shopCutPercent, userCutPercent, commissionEnabled, commissionMode]);
-
   if (!isOpen) return null;
 
   async function handleSubmit(e: React.FormEvent) {
@@ -114,14 +67,10 @@ export default function IncomeModal({
         body: JSON.stringify({
           action: "create_income",
           amountEgp: parseFloat(amount),
-          description: description.trim() || ((category === "عمولة" || category === "صيانة") ? "إيراد عمولة" : category),
-          category: category === "صيانة" ? "عمولة" : category,
+          description: description.trim() || category,
+          category,
           accountId,
           date,
-          grossLabor:
-            commissionEnabled && (category === "عمولة" || category === "صيانة") && grossLabor
-              ? parseFloat(grossLabor)
-              : undefined,
         }),
       });
 
@@ -129,7 +78,6 @@ export default function IncomeModal({
       if (!res.ok) throw new Error(data.error || "فشل تسجيل الدخل");
 
       setAmount("");
-      setGrossLabor("");
       setDescription("");
       onSuccess();
       onClose();
@@ -151,7 +99,7 @@ export default function IncomeModal({
             </div>
             <div>
               <h3 className="text-lg font-bold text-white">تسجيل دخل جديد</h3>
-              <p className="text-xs text-slate-400">إضافة إيراد صيانة، مرتب أو دخل إضافي</p>
+              <p className="text-xs text-slate-400">سجّل المرتب أو أي دخل إضافي بالمبلغ اللي استلمته فعلاً</p>
             </div>
           </div>
           <button
@@ -175,29 +123,11 @@ export default function IncomeModal({
             <label className="block text-xs font-semibold text-slate-400 mb-2">
               مصدر الدخل
             </label>
-            <div className="grid grid-cols-3 gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setCategory("عمولة");
-                  setGrossLabor("");
-                  setAmount("");
-                }}
-                className={`flex flex-col items-center gap-1.5 p-3 rounded-2xl border text-sm font-bold transition-all ${
-                  category === "عمولة" || category === "صيانة"
-                    ? "bg-emerald-500/20 border-emerald-500/60 text-emerald-400 shadow-lg shadow-emerald-500/10"
-                    : "bg-slate-900/60 border-slate-800 text-slate-400 hover:bg-slate-800"
-                }`}
-              >
-                <Percent className="w-4 h-4" />
-                <span>عمولة</span>
-              </button>
-
+            <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
                 onClick={() => {
                   setCategory("مرتب");
-                  setGrossLabor("");
                   setAmount(monthlySalary && monthlySalary > 0 ? String(monthlySalary) : "12000");
                 }}
                 className={`flex flex-col items-center gap-1.5 p-3 rounded-2xl border text-sm font-bold transition-all ${
@@ -214,7 +144,6 @@ export default function IncomeModal({
                 type="button"
                 onClick={() => {
                   setCategory("دخل إضافي");
-                  setGrossLabor("");
                   setAmount("");
                 }}
                 className={`flex flex-col items-center gap-1.5 p-3 rounded-2xl border text-sm font-bold transition-all ${
@@ -228,54 +157,6 @@ export default function IncomeModal({
               </button>
             </div>
           </div>
-
-          {/* General Commission Calculator Box */}
-          {commissionEnabled && (category === "عمولة" || category === "صيانة") && (
-            <div className="p-4 rounded-2xl bg-emerald-950/20 border border-emerald-500/30 space-y-3">
-              <div className="flex items-center justify-between text-xs text-emerald-300 font-semibold">
-                <span className="flex items-center gap-1.5">
-                  <Calculator className="w-4 h-4 text-emerald-400" />
-                  حاسبة قواعد العمولة (تطبيق القواعد والنسب التلقائية)
-                </span>
-              </div>
-
-              <div>
-                <label className="block text-[11px] text-slate-300 mb-1">
-                  المبلغ الإجمالي / المصنعية / إجمالي الخدمة
-                </label>
-                <div className="relative">
-                  <input
-                    type="number"
-                    step="any"
-                    placeholder="مثال: 1500"
-                    value={grossLabor}
-                    onChange={(e) => setGrossLabor(e.target.value)}
-                    className="w-full text-lg font-bold px-3 py-2 bg-slate-900/90 border border-emerald-500/40 rounded-xl text-white placeholder-slate-600 focus:outline-none focus:border-emerald-400"
-                  />
-                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs text-slate-400">
-                    ج.م
-                  </span>
-                </div>
-              </div>
-
-              {commDetails && (
-                <div className="grid grid-cols-3 gap-2 text-center pt-1 text-xs">
-                  <div className="p-2 rounded-lg bg-slate-900/60 border border-slate-800">
-                    <span className="text-[10px] text-slate-400 block">خصم المكان / الشريك</span>
-                    <span className="font-bold text-rose-400">-{commDetails.shopDeduction} ج.م</span>
-                  </div>
-                  <div className="p-2 rounded-lg bg-slate-900/60 border border-slate-800">
-                    <span className="text-[10px] text-slate-400 block">الصافي بعد الخصم</span>
-                    <span className="font-bold text-slate-200">{commDetails.netLabor} ج.م</span>
-                  </div>
-                  <div className="p-2 rounded-lg bg-emerald-500/20 border border-emerald-500/40">
-                    <span className="text-[10px] text-emerald-300 block font-semibold">عمولتك المستحقة</span>
-                    <span className="font-extrabold text-emerald-400">{commDetails.userCommission} ج.م</span>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
 
           {/* Amount to Record */}
           <div>
@@ -305,7 +186,7 @@ export default function IncomeModal({
             </label>
             <input
               type="text"
-              placeholder={(category === "عمولة" || category === "صيانة") ? "مثال: عمولة مبيعات، تسويق، مصنعية، شغل حر..." : "وصف إضافي"}
+              placeholder={category === "مرتب" ? "مثال: مرتب شهر ديسمبر" : "مثال: بيع متاع قديم، هدية، دخل حر..."}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               className="w-full px-3.5 py-2.5 bg-slate-900/80 border border-slate-700/70 rounded-xl text-white placeholder-slate-500 text-sm focus:outline-none focus:border-emerald-500"

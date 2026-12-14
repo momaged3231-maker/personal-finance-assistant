@@ -4,13 +4,23 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
-import { addDaysToDateString, formatLocalDateString, getTodayDateString } from "../lib/types";
+import { addDaysToDateString, formatLocalDateString, formatRecordedAt, getTodayDateString } from "../lib/types";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 test("formatLocalDateString uses local components (zero-padded)", () => {
   assert.equal(formatLocalDateString(new Date(2026, 0, 5)), "2026-01-05");
   assert.equal(formatLocalDateString(new Date(2026, 11, 31)), "2026-12-31");
+});
+
+test("formatRecordedAt shows the recording day AND clock time in Cairo timezone", () => {
+  assert.equal(formatRecordedAt(null), "—");
+  assert.equal(formatRecordedAt(""), "—");
+  assert.equal(formatRecordedAt("not-a-date"), "—");
+  // 2026-06-14 10:05 UTC = 12:05 EEST (Africa/Cairo, UTC+3 in June)
+  const stamp = formatRecordedAt("2026-06-14T10:05:00Z");
+  assert.match(stamp, /١٤ يونيو|14 يونيو/, "day is shown");
+  assert.match(stamp, /٠١:٠٥|01:05/, "Cairo clock time is shown");
 });
 
 test("getTodayDateString returns a well-formed local YYYY-MM-DD", () => {

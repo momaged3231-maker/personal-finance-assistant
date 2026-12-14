@@ -118,7 +118,7 @@ CREATE TABLE IF NOT EXISTS public.transactions (
   CONSTRAINT transactions_amount_positive CHECK (amount > 0)
 );
 
--- 6. User Settings Table (إعدادات المستخدم الخاصة: الراتب، قواعد العمولة، رمز العملة)
+-- 6. User Settings Table (إعدادات المستخدم الخاصة: الراتب، رمز العملة، تفضيلات المساعد)
 CREATE TABLE IF NOT EXISTS public.settings (
   id BIGSERIAL PRIMARY KEY,
   user_id BIGINT NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,

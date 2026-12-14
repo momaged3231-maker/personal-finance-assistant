@@ -1,8 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowUpLeft, ArrowDownRight, ArrowLeftRight, Trash2, Calendar, Pencil } from "lucide-react";
-import { formatEgp, Transaction, Account } from "@/lib/types";
+import { ArrowUpLeft, ArrowDownRight, ArrowLeftRight, Trash2, Calendar, Pencil, Clock3 } from "lucide-react";
+import { formatEgp, formatRecordedAt, Transaction, Account } from "@/lib/types";
 import EditTransactionModal from "@/components/transactions/EditTransactionModal";
 
 interface RecentTransactionsProps {
@@ -108,7 +108,12 @@ export default function RecentTransactions({
                       <span>•</span>
                       <span className="flex items-center gap-1">
                         <Calendar className="w-3 h-3 text-slate-500" />
-                        {t.date}
+                        تاريخ العملية: {t.date}
+                      </span>
+                      <span>•</span>
+                      <span className="flex items-center gap-1" title="تاريخ ووقت تسجيل العملية في النظام">
+                        <Clock3 className="w-3 h-3 text-slate-500" />
+                        سُجّلت: {formatRecordedAt(t.created_at)}
                       </span>
                     </div>
                   </div>

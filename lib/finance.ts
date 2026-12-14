@@ -139,13 +139,11 @@ export async function getMonthlySummary(monthStr: string | undefined, userId: nu
 
   let income = 0;
   let expense = 0;
-  let maintenanceIncome = 0;
   let salaryIncome = 0;
 
   for (const t of (data || []) as Array<{ type: string; amount: number; category: string }>) {
     if (t.type === "income") {
       income += t.amount;
-      if (t.category === "عمولة" || t.category === "صيانة") maintenanceIncome += t.amount;
       if (t.category === "مرتب") salaryIncome += t.amount;
     } else if (t.type === "expense") {
       expense += t.amount;
@@ -157,9 +155,8 @@ export async function getMonthlySummary(monthStr: string | undefined, userId: nu
     income,
     expense,
     net: income - expense,
-    maintenanceIncome,
     salaryIncome,
-    otherIncome: income - maintenanceIncome - salaryIncome,
+    otherIncome: income - salaryIncome,
   };
 }
 
@@ -294,7 +291,7 @@ export async function createExpense(data: {
 export async function createIncome(data: {
   amount: number; // in piastres
   description?: string;
-  category?: string; // 'مرتب' | 'صيانة' | 'دخل إضافي' | 'أخرى'
+  category?: string; // 'مرتب' | 'دخل إضافي' | 'أخرى'
   accountId: number;
   date?: string;
   userId: number;

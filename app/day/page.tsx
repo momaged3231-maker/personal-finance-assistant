@@ -12,7 +12,7 @@ import {
   ChevronLeft,
   Loader2,
 } from "lucide-react";
-import { formatEgp, Transaction, Account, getTodayDateString, addDaysToDateString } from "@/lib/types";
+import { formatEgp, formatRecordedAt, Transaction, Account, getTodayDateString, addDaysToDateString } from "@/lib/types";
 import EditTransactionModal from "@/components/transactions/EditTransactionModal";
 
 interface DayData {
@@ -240,7 +240,10 @@ export default function DayPage() {
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-3">
+                      <div className="flex flex-col items-end gap-1">
+                        <span className="text-[10px] text-slate-500 flex items-center gap-1">
+                          سُجّلت: {formatRecordedAt(t.created_at)}
+                        </span>
                         <span
                           className={`text-base font-extrabold ${
                             isIncome

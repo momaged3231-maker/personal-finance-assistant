@@ -28,7 +28,6 @@ interface AnalyticsData {
     income: number;
     expense: number;
     net: number;
-    maintenanceIncome: number;
     salaryIncome: number;
     otherIncome: number;
   };
@@ -390,13 +389,7 @@ export default function AnalyticsPage() {
         </div>
 
         {/* Breakdown of Income Sources */}
-        <div className="pt-2 border-t border-slate-800 grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
-          <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800">
-            <span className="text-slate-400 block text-[11px]">عمولات ونسب</span>
-            <span className="font-bold text-emerald-400">
-              {formatEgp(data.month.maintenanceIncome)}
-            </span>
-          </div>
+        <div className="pt-2 border-t border-slate-800 grid grid-cols-2 gap-2 text-xs">
           <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800">
             <span className="text-slate-400 block text-[11px]">المرتب</span>
             <span className="font-bold text-emerald-400">
