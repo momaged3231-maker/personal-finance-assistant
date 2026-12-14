@@ -57,9 +57,9 @@ test("responsive: mobile bottom bar uses 5 primary tabs + more menu; quick actio
   assert.equal(nav.includes('aria-expanded={moreOpen}'), true, "menu button announces state");
   assert.equal(nav.includes('min-h-[44px]'), true, "touch targets >=44px");
   assert.equal(
-    nav.includes('["/", "/day", "/debts", "/goals", "/bills"].includes(item.href)'),
+    nav.includes('["/", "/day", "/debts", "/goals"].includes(item.href)'),
     true,
-    "exactly five primary tabs"
+    "four primary tabs + assistant + more = six comfortable targets"
   );
   assert.equal(nav.includes("المزيد"), true);
 
