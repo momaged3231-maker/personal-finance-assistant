@@ -24,7 +24,10 @@ interface Message {
   role: "user" | "assistant";
   content: string;
   action?: ParsedAction;
+  /** Several requests in one message — each confirmed/saved independently. */
+  actions?: ParsedAction[];
   actionStatus?: "pending" | "confirmed" | "cancelled";
+  actionStatuses?: Record<number, "pending" | "confirmed" | "cancelled">;
   createdAt: string;
 }
 
@@ -367,7 +370,11 @@ export default function ChatBox() {
         role: "assistant",
         content: data.text || "تمام يا باشا!",
         action: data.action,
-        actionStatus: data.action ? "pending" : undefined,
+        actions: data.actions,
+        actionStatus: data.action && !data.actions ? "pending" : undefined,
+        actionStatuses: data.actions
+          ? Object.fromEntries(data.actions.map((_: ParsedAction, i: number) => [i, "pending"]))
+          : undefined,
         createdAt: new Date().toLocaleTimeString("ar-EG", {
           hour: "2-digit",
           minute: "2-digit",
@@ -400,8 +407,9 @@ export default function ChatBox() {
   }
 
   // Handle Action Confirmation
-  async function handleConfirmAction(messageId: string, action: ParsedAction) {
-    setConfirmingId(messageId);
+  async function handleConfirmAction(messageId: string, action: ParsedAction, actionIndex = 0) {
+    const slot = `${messageId}:${actionIndex}`;
+    setConfirmingId(slot);
     try {
       const res = await fetch("/api/assistant", {
         method: "POST",
@@ -416,15 +424,20 @@ export default function ChatBox() {
 
       // Update message state to confirmed
       setMessages((prev) =>
-        prev.map((m) =>
-          m.id === messageId
-            ? {
-                ...m,
-                actionStatus: "confirmed",
-                content: `${m.content}\n\n✅ ${data.text || replyText}`,
-              }
-            : m
-        )
+        prev.map((m) => {
+          if (m.id !== messageId) return m;
+          const updated = {
+            ...m,
+            content: `${m.content}\n\n✅ ${data.text || replyText}`,
+          };
+          if (m.actions) {
+            return {
+              ...updated,
+              actionStatuses: { ...(m.actionStatuses || {}), [actionIndex]: "confirmed" as const },
+            };
+          }
+          return { ...updated, actionStatus: "confirmed" as const };
+        })
       );
 
       if (autoSpeak) {
@@ -437,17 +450,18 @@ export default function ChatBox() {
     }
   }
 
-  function handleCancelAction(messageId: string) {
+  function handleCancelAction(messageId: string, actionIndex?: number) {
     setMessages((prev) =>
-      prev.map((m) =>
-        m.id === messageId
-          ? {
-              ...m,
-              actionStatus: "cancelled",
-              content: `${m.content}\n\n❌ تم إلغاء العملية بناءً على طلبك.`,
-            }
-          : m
-      )
+      prev.map((m) => {
+        if (m.id !== messageId) return m;
+        if (m.actions && actionIndex !== undefined) {
+          return {
+            ...m,
+            actionStatuses: { ...(m.actionStatuses || {}), [actionIndex]: "cancelled" as const },
+          };
+        }
+        return { ...m, actionStatus: "cancelled" };
+      })
     );
   }
 
@@ -603,97 +617,103 @@ export default function ChatBox() {
                   </button>
                 )}
 
-                {/* Parsed Action Card (For Confirmation) */}
-                {m.action && m.actionStatus === "pending" && (
-                  <div className="mt-3 p-3.5 rounded-2xl bg-slate-950/80 border border-indigo-500/40 space-y-3">
-                    <div className="flex items-center justify-between text-xs pb-2 border-b border-slate-800">
-                      <span className="font-bold text-indigo-300 flex items-center gap-1.5">
-                        <Sparkles className="w-3.5 h-3.5" />
-                        {m.action.type === "transaction_delete" ||
-                        m.action.type === "debt_delete" ||
-                        m.action.type === "savings_goal_delete"
-                          ? "طلب حذف"
-                          : m.action.type === "transaction_update"
-                          ? "اقتراح تعديل"
-                          : "طلب تسجيل عملية مالية"}
-                      </span>
-                      <span
-                        className={`px-2 py-0.5 rounded-md font-bold text-[10px] ${actionTypeColor(m.action.type)}`}
-                      >
-                        {actionTypeLabel(m.action.type)}
-                      </span>
-                    </div>
+                {/* Parsed Action Cards — one per request in the message */}
+                {(m.actions || (m.action ? [m.action] : [])).map((a, idx) => {
+                  const status = m.actions
+                    ? m.actionStatuses?.[idx] || "pending"
+                    : m.actionStatus || "pending";
+                  if (status !== "pending") return null;
+                  const slot = m.id + ":" + idx;
+                  return (
+                    <div
+                      key={m.id + "-action-" + idx}
+                      className="mt-3 p-3.5 rounded-2xl bg-slate-950/80 border border-indigo-500/40 space-y-3"
+                    >
+                      <div className="flex items-center justify-between text-xs pb-2 border-b border-slate-800">
+                        <span className="font-bold text-indigo-300 flex items-center gap-1.5">
+                          <Sparkles className="w-3.5 h-3.5" />
+                          {m.actions && m.actions.length > 1
+                            ? `طلب ${idx + 1} من ${m.actions.length}`
+                            : a.type === "transaction_delete" ||
+                              a.type === "debt_delete" ||
+                              a.type === "savings_goal_delete"
+                            ? "طلب حذف"
+                            : a.type === "transaction_update"
+                            ? "اقتراح تعديل"
+                            : "طلب تسجيل عملية مالية"}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-md font-bold text-[10px] ${actionTypeColor(a.type)}`}
+                        >
+                          {actionTypeLabel(a.type)}
+                        </span>
+                      </div>
 
-                    <div className="grid grid-cols-2 gap-2 text-xs">
-                      {!NO_AMOUNT_TYPES.has(m.action.type) &&
-                        !(m.action.type === "transaction_update" && m.action.amount === 0) && (
+                      <div className="grid grid-cols-2 gap-2 text-xs">
+                        {!NO_AMOUNT_TYPES.has(a.type) &&
+                          !(a.type === "transaction_update" && a.amount === 0) && (
+                            <div>
+                              <span className="text-slate-400 block text-[10px]">
+                                {actionAmountLabel(a.type)}:
+                              </span>
+                              <span className="font-black text-white text-base">
+                                {formatEgp(
+                                  a.type === "savings_goal_create"
+                                    ? a.targetAmount || a.amount
+                                    : a.amount
+                                )}
+                              </span>
+                            </div>
+                          )}
+                        <div>
+                          <span className="text-slate-400 block text-[10px]">الوصف:</span>
+                          <span className="font-bold text-slate-200">{a.description}</span>
+                        </div>
+                        {SHOW_ACCOUNT_TYPES.has(a.type) && (
                           <div>
-                            <span className="text-slate-400 block text-[10px]">
-                              {actionAmountLabel(m.action.type)}:
-                            </span>
-                            <span className="font-black text-white text-base">
-                              {formatEgp(
-                                m.action.type === "savings_goal_create"
-                                  ? m.action.targetAmount || m.action.amount
-                                  : m.action.amount
-                              )}
+                            <span className="text-slate-400 block text-[10px]">الحساب:</span>
+                            <span className="font-semibold text-slate-300">
+                              {a.type === "transfer"
+                                ? `${a.accountName} ➔ ${a.toAccountName}`
+                                : a.accountName}
                             </span>
                           </div>
                         )}
-                      <div>
-                        <span className="text-slate-400 block text-[10px]">الوصف:</span>
-                        <span className="font-bold text-slate-200">
-                          {m.action.description}
-                        </span>
-                      </div>
-                      {SHOW_ACCOUNT_TYPES.has(m.action.type) && (
                         <div>
-                          <span className="text-slate-400 block text-[10px]">الحساب:</span>
-                          <span className="font-semibold text-slate-300">
-                            {m.action.type === "transfer"
-                              ? `${m.action.accountName} ➔ ${m.action.toAccountName}`
-                              : m.action.accountName}
-                          </span>
+                          <span className="text-slate-400 block text-[10px]">التصنيف:</span>
+                          <span className="font-semibold text-slate-300">{a.category}</span>
                         </div>
-                      )}
-                      <div>
-                        <span className="text-slate-400 block text-[10px]">التصنيف:</span>
-                        <span className="font-semibold text-slate-300">
-                          {m.action.category}
-                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2 pt-1">
+                        <button
+                          onClick={() => handleConfirmAction(m.id, a, idx)}
+                          disabled={confirmingId === slot}
+                          className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-md shadow-emerald-600/20 transition-all disabled:opacity-50 min-h-[44px]"
+                        >
+                          {confirmingId === slot ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                          )}
+                          <span>
+                            {["transaction_delete", "debt_delete", "savings_goal_delete", "transaction_update"].includes(a.type)
+                              ? "تأكيد"
+                              : "تأكيد وتسجيل الآن"}
+                          </span>
+                        </button>
+                        <button
+                          onClick={() => handleCancelAction(m.id, idx)}
+                          disabled={confirmingId === slot}
+                          className="flex items-center justify-center gap-1 py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs border border-slate-700 transition-colors min-h-[44px]"
+                        >
+                          <XCircle className="w-3.5 h-3.5" />
+                          <span>إلغاء</span>
+                        </button>
                       </div>
                     </div>
-
-                    {/* Action Confirmation Buttons */}
-                    <div className="flex items-center gap-2 pt-1">
-                      <button
-                        onClick={() => handleConfirmAction(m.id, m.action!)}
-                        disabled={confirmingId === m.id}
-                        className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-md shadow-emerald-600/20 transition-all disabled:opacity-50"
-                      >
-                        {confirmingId === m.id ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        ) : (
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                        )}
-                        <span>
-                          {["transaction_delete", "debt_delete", "savings_goal_delete", "transaction_update"].includes(m.action.type)
-                            ? "تأكيد"
-                            : "تأكيد وتسجيل الآن"}
-                        </span>
-                      </button>
-
-                      <button
-                        onClick={() => handleCancelAction(m.id)}
-                        disabled={confirmingId === m.id}
-                        className="flex items-center justify-center gap-1 py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs border border-slate-700 transition-colors"
-                      >
-                        <XCircle className="w-3.5 h-3.5" />
-                        <span>إلغاء</span>
-                      </button>
-                    </div>
-                  </div>
-                )}
+                  );
+                })}
 
                 <div
                   className={`text-[10px] mt-1.5 ${
