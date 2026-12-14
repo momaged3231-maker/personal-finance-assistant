@@ -56,6 +56,13 @@ export type ParsedActionType =
   | "transaction_update"
   | "gam_eya_create";
 
+/** Editable category suggestions shown in assistant confirmation cards. */
+export const EXPENSE_CATEGORIES = [
+  "سجائر", "طعام ومشروبات", "مواصلات وبنزين", "فواتير والتزامات",
+  "تسوق ومشتريات", "صحة وعلاج", "أخرى",
+] as const;
+export const INCOME_CATEGORIES = ["مرتب", "دخل إضافي", "أخرى"] as const;
+
 export interface ParsedAction {
   type: ParsedActionType;
   amount: number; // in piastres (where meaningful)
@@ -81,6 +88,9 @@ export interface ParsedAction {
   targetAmount?: number; // piastres (savings goal target)
   newAmount?: number; // piastres (transaction_update new amount)
   newCategory?: string; // transaction_update new category
+  /** Ambiguous wording (e.g. "تبس/شبسي") — the UI asks expense vs income
+   *  and lets the customer edit type + category before saving. */
+  needsTypeConfirmation?: boolean;
   requiresConfirmation: boolean;
   confirmationMessage: string;
 }
