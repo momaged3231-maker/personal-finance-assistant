@@ -72,9 +72,11 @@ test("multi-request: assistant returns one action per request and ChatBox confir
   assert.equal(types.includes("actions?: ParsedAction[]"), true);
 
   const chat = readFileSync(join(root, "components/assistant/ChatBox.tsx"), "utf8");
+  const row = readFileSync(join(root, "components/assistant/ChatRow.tsx"), "utf8");
   const card = readFileSync(join(root, "components/assistant/ActionCard.tsx"), "utf8");
-  assert.equal(chat.includes("m.actions || (m.action ? [m.action] : [])"), true, "renders every action");
+  assert.equal(row.includes("m.actions || (m.action ? [m.action] : [])"), true, "renders every action (ChatRow)");
   assert.equal(chat.includes("actionStatuses"), true, "per-action confirmation state");
-  assert.equal(chat.includes("handleConfirmAction(m.id, a, idx)"), true, "confirm targets one action");
+  assert.equal(row.includes("onConfirm(m.id, a, idx)"), true, "confirm targets one action");
+  assert.equal(chat.includes("onConfirm={handleConfirmAction}"), true, "ChatBox wires the stable confirm handler");
   assert.equal(card.includes("طلب ${index + 1} من ${total}"), true, "numbered cards");
 });

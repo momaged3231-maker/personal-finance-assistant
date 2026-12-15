@@ -36,7 +36,8 @@ test("persistence: pending cards (with keys) survive refresh via sessionStorage"
 
 test("partial success: summary line + failed-only retry", () => {
   const chat = read("components/assistant/ChatBox.tsx");
-  assert.equal(chat.includes("النتيجة: تم تسجيل"), true, "outcome summary rendered");
+  const row = read("components/assistant/ChatRow.tsx");
+  assert.equal(row.includes("النتيجة: تم تسجيل"), true, "outcome summary rendered (ChatRow)");
   assert.equal(chat.includes('"failed" as const'), true, "failures tracked per card");
 
   const card = read("components/assistant/ActionCard.tsx");

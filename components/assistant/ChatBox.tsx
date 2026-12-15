@@ -1,35 +1,12 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { useSearchParams } from "next/navigation";
-import {
-  Bot,
-  Send,
-  User,
-  Loader2,
-  Mic,
-  MicOff,
-  Volume2,
-  VolumeX,
-  Camera,
-} from "lucide-react";
+import Image from "next/image";
+import { Send, Mic, MicOff, Volume2, VolumeX, Camera, ArrowDown, X } from "lucide-react";
 import { ParsedAction } from "@/lib/types";
-import ActionCard from "@/components/assistant/ActionCard";
+import ChatRow, { type Message } from "@/components/assistant/ChatRow";
 import { useAssistantVoice } from "@/components/assistant/useAssistantVoice";
-
-interface Message {
-  id: string;
-  role: "user" | "assistant";
-  content: string;
-  action?: ParsedAction;
-  /** Several requests in one message — each confirmed/saved independently. */
-  actions?: ParsedAction[];
-  actionStatus?: "pending" | "confirmed" | "cancelled" | "failed";
-  actionStatuses?: Record<number, "pending" | "confirmed" | "cancelled" | "failed">;
-  /** User-adjusted type/category per action card before confirming. */
-  actionDrafts?: Record<number, { type: string; category: string }>;
-  createdAt: string;
-}
 
 export default function ChatBox() {
   const searchParams = useSearchParams();
@@ -41,8 +18,7 @@ export default function ChatBox() {
     {
       id: "welcome-1",
       role: "assistant",
-      content:
-        "أهلاً بيك يا فندم! 🤖 أنا المساعد المالي الشخصي بتاعك.\n\nتقدر تسألني أي سؤال عن فلوسك، أو تطلب مني أسجل لك مصاريفك أو إيراداتك مباشرة بالكلام العادي (كتابة أو بالصوت 🎙️)، زي:\n• «صرفت كام النهارده؟»\n• «سجل 75 جنيه سجائر»\n• «دخلت 600 دخل إضافي»\n• «ضيف دين 300 لمحمد»\n• «اعمل هدف توفير 5000»\n• «حط حد لسجائر 400»\n• «امسح آخر مصروف»\n• «لمحتي المالية»\n\nوكمان هقدر أقرالك إشعار بنك أو انستاباي تلصقه هنا 📲، وتلتقط لي صورة فاتورة بالكاميرا وأنا أسجلها لك وحدي 📷.",
+      content: "أهلاً بيك! أنا صاحبي، مساعدك المالي.",
       createdAt: new Date().toLocaleTimeString("ar-EG", {
         hour: "2-digit",
         minute: "2-digit",
@@ -53,21 +29,68 @@ export default function ChatBox() {
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const nearBottomRef = useRef(true);
+  const hasScrolledRef = useRef(false);
+  const [showScrollDown, setShowScrollDown] = useState(false);
 
   const [autoSpeak, setAutoSpeak] = useState(false);
   const { isListening, setIsListening, speakingId, voiceNotice, setVoiceNotice, toggleListening, speakText, recognitionRef } =
     useAssistantVoice({ onTranscript: (t) => setInput(t) });
 
+  // Latest-value refs so row callbacks stay referentially stable (memo).
+  const messagesRef = useRef(messages);
+  const speakRef = useRef(speakText);
+  const autoSpeakRef = useRef(autoSpeak);
+  useEffect(() => {
+    messagesRef.current = messages;
+    speakRef.current = speakText;
+    autoSpeakRef.current = autoSpeak;
+  });
+
   const loadingPhrases = ["بجهز ردك...", "بقرأ حساباتك...", "بفكر في إجابة..."];
   const [loadingTick, setLoadingTick] = useState(0);
   useEffect(() => {
     if (!loading) return;
-    const t = setInterval(() => setLoadingTick((c) => c + 1), 650);
+    const t = setInterval(() => setLoadingTick((c) => c + 1), 1500);
     return () => clearInterval(t);
   }, [loading]);
   const loadingPhrase = loadingPhrases[loadingTick % loadingPhrases.length];
-  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Auto-resize the composer up to ~6 lines (bank notifications paste well).
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = Math.min(el.scrollHeight, 144) + "px";
+  }, [input]);
+
+  // Stick-to-bottom: smooth-append only while the user is near the end;
+  // reading history above is never yanked. First paint jumps instantly.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !nearBottomRef.current) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: hasScrolledRef.current ? "smooth" : "auto" });
+    hasScrolledRef.current = true;
+  }, [messages, loading]);
+
+  function handleScroll() {
+    const el = scrollRef.current;
+    if (!el) return;
+    const near = el.scrollHeight - el.scrollTop - el.clientHeight < 90;
+    nearBottomRef.current = near;
+    setShowScrollDown(!near && messagesRef.current.length > 1);
+  }
+
+  function scrollToBottom() {
+    const el = scrollRef.current;
+    if (!el) return;
+    nearBottomRef.current = true;
+    setShowScrollDown(false);
+    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+  }
 
   // Scan a receipt / invoice photo with AI vision
   async function handleScanFile(file: File) {
@@ -124,11 +147,6 @@ export default function ChatBox() {
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
   }
-
-  // Auto-scroll
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, loading]);
 
   // Handle initial query from dashboard teaser
   useEffect(() => {
@@ -225,6 +243,8 @@ export default function ChatBox() {
       }),
     };
 
+    nearBottomRef.current = true;
+    setShowScrollDown(false);
     setMessages((prev) => [...prev, userMessage]);
     if (!textToSend) setInput("");
     setLoading(true);
@@ -295,10 +315,19 @@ export default function ChatBox() {
     }
   }
 
-  // Handle Action Confirmation
-  async function handleConfirmAction(messageId: string, action: ParsedAction, actionIndex = 0) {
+  // Stable suggestion sender for memoized rows (reads latest sendMessage).
+  const sendRef = useRef(sendMessage);
+  useEffect(() => {
+    sendRef.current = sendMessage;
+  });
+  const handleSuggestion = useCallback((text: string) => {
+    void sendRef.current(text);
+  }, []);
+
+  // Handle Action Confirmation (stable identity for memoized rows)
+  const handleConfirmAction = useCallback(async (messageId: string, action: ParsedAction, actionIndex = 0) => {
     const slot = `${messageId}:${actionIndex}`;
-    const draft = messages.find((m) => m.id === messageId)?.actionDrafts?.[actionIndex];
+    const draft = messagesRef.current.find((m) => m.id === messageId)?.actionDrafts?.[actionIndex];
     // AMBIG gate: nothing is ledgered until the user picks type+category.
     if (action.needsTypeConfirmation && !draft) {
       setActionNotice("اختار النوع والتصنيف الأول قبل الحفظ 👆");
@@ -343,8 +372,8 @@ export default function ChatBox() {
         })
       );
 
-      if (autoSpeak) {
-        speakText("تم حفظ العملية بنجاح وتحديث رصيدك فوراً");
+      if (autoSpeakRef.current) {
+        speakRef.current("تم حفظ العملية بنجاح وتحديث رصيدك فوراً");
       }
     } catch (e: unknown) {
       // Mark ONLY this card failed — siblings keep their states, and this
@@ -365,9 +394,9 @@ export default function ChatBox() {
     } finally {
       setConfirmingId(null);
     }
-  }
+  }, []);
 
-  function setActionDraft(messageId: string, actionIndex: number, patch: Partial<{ type: string; category: string }>) {
+  const setActionDraft = useCallback((messageId: string, actionIndex: number, patch: Partial<{ type: string; category: string }>) => {
     setMessages((prev) =>
       prev.map((m) => {
         if (m.id !== messageId) return m;
@@ -381,9 +410,9 @@ export default function ChatBox() {
         };
       })
     );
-  }
+  }, []);
 
-  function handleCancelAction(messageId: string, actionIndex?: number) {
+  const handleCancelAction = useCallback((messageId: string, actionIndex?: number) => {
     setMessages((prev) =>
       prev.map((m) => {
         if (m.id !== messageId) return m;
@@ -396,7 +425,11 @@ export default function ChatBox() {
         return { ...m, actionStatus: "cancelled" };
       })
     );
-  }
+  }, []);
+
+  const handleSpeak = useCallback((m: Message) => {
+    speakRef.current(m.content, m.id);
+  }, []);
 
   const quickChips = [
     "صرفت كام النهارده؟",
@@ -414,273 +447,219 @@ export default function ChatBox() {
   ];
 
   return (
-    <div className="flex flex-col h-[75vh] glass-card rounded-3xl overflow-hidden border border-slate-800 shadow-2xl">
-      {/* Assistant Header */}
-      <div className="p-4 border-b border-slate-800/80 bg-slate-900/60 flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-indigo-500 to-blue-500 flex items-center justify-center text-white shadow-lg shadow-indigo-500/20">
-            <Bot className="w-5 h-5" />
+    <div className="glass-card flex flex-col h-[78dvh] min-h-[480px] max-h-[880px] overflow-hidden rounded-[28px]">
+      {/* Header */}
+      <div className="px-4 sm:px-5 py-3.5 border-b border-[var(--sahby-line)] bg-[var(--sahby-surface)] flex items-center justify-between gap-3 shrink-0">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-11 h-11 chat-avatar-ai relative rounded-2xl overflow-hidden shrink-0" aria-hidden="true">
+            <Image src="/logo.svg" alt="" fill sizes="44px" className="object-contain p-1.5" />
           </div>
-          <div>
-            <h2 className="text-sm font-bold text-white flex items-center gap-2">
-              المساعد المالي الشخصي
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-            </h2>
-            <span className="text-[11px] text-slate-400">
-              يدعم المحادثة الصوتية والكتابية • بالعامية المصرية
-            </span>
+          <div className="min-w-0">
+            <h2 className="text-[15px] font-extrabold text-[var(--sahby-ink)] leading-tight">صاحبي</h2>
+            <p className="text-[11px] text-[var(--sahby-muted)] flex items-center gap-1.5 mt-0.5">
+              <span className="w-2 h-2 rounded-full bg-[var(--sahby-green)] animate-pulse shrink-0" aria-hidden="true" />
+              <span className="truncate">متصل • بيرد بالعامية المصرية — كتابة وصوت وصور</span>
+            </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          {/* Toggle Auto Voice Readout */}
-          <button
-            onClick={() => setAutoSpeak(!autoSpeak)}
-            title={autoSpeak ? "إيقاف الرد الصوتي التلقائي" : "تشغيل الرد الصوتي التلقائي"}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all ${
-              autoSpeak
-                ? "bg-emerald-500/20 border-emerald-500/40 text-emerald-300"
-                : "bg-slate-800/80 border-slate-700/60 text-slate-400 hover:text-slate-200"
-            }`}
-          >
-            {autoSpeak ? (
-              <>
-                <Volume2 className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">صوت تلقائي مُفعل</span>
-              </>
-            ) : (
-              <>
-                <VolumeX className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">صوت تلقائي</span>
-              </>
-            )}
-          </button>
-        </div>
+        <button
+          onClick={() => setAutoSpeak(!autoSpeak)}
+          aria-pressed={autoSpeak}
+          title={autoSpeak ? "إيقاف الرد الصوتي التلقائي" : "تشغيل الرد الصوتي التلقائي"}
+          className={`flex items-center gap-1.5 min-h-[44px] px-3.5 rounded-full border text-xs font-bold transition-all shrink-0 active:scale-95 ${
+            autoSpeak
+              ? "bg-[color-mix(in_srgb,var(--sahby-green)_14%,var(--sahby-surface))] border-[var(--sahby-green)] text-[var(--sahby-green)]"
+              : "bg-[var(--sahby-surface-2)] border-[var(--sahby-line)] text-[var(--sahby-ink-soft)] hover:border-[var(--sahby-gold)]"
+          }`}
+        >
+          {autoSpeak ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+          <span className="hidden sm:inline">{autoSpeak ? "صوت تلقائي مُفعّل" : "صوت تلقائي"}</span>
+        </button>
       </div>
 
-      {/* Messages Scroll Area */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-4">
-        {messages.map((m) => {
-          const isUser = m.role === "user";
-          return (
-            <div
+      {/* Messages */}
+      <div className="relative flex-1 min-h-0">
+        <div
+          ref={scrollRef}
+          onScroll={handleScroll}
+          className="h-full overflow-y-auto px-4 sm:px-6 py-5 space-y-2.5 bg-[var(--sahby-paper)]"
+        >
+          {messages.map((m, i) => (
+            <ChatRow
               key={m.id}
-              className={`flex items-start gap-2.5 ${
-                isUser ? "flex-row-reverse" : "flex-row"
-              }`}
-            >
-              {/* Avatar */}
-              <div
-                className={`w-8 h-8 rounded-xl flex items-center justify-center text-xs shrink-0 ${
-                  isUser
-                    ? "bg-blue-600 text-white"
-                    : "bg-indigo-600/30 text-indigo-300 border border-indigo-500/30"
-                }`}
-              >
-                {isUser ? <User className="w-4 h-4" /> : <Bot className="w-4 h-4" />}
+              m={m}
+              showAvatar={i === 0 || messages[i - 1]?.role !== m.role}
+              isSpeaking={speakingId === m.id}
+              confirmingSlot={confirmingId}
+              onSpeak={handleSpeak}
+              onConfirm={handleConfirmAction}
+              onCancel={handleCancelAction}
+              onDraftChange={setActionDraft}
+              onSuggestion={handleSuggestion}
+            />
+          ))}
+
+          {loading && (
+            <div className="chat-msg-in flex justify-start gap-2.5" aria-live="polite">
+              <div className="w-9 h-9 chat-avatar-ai relative rounded-2xl overflow-hidden shrink-0 mt-0.5" aria-hidden="true">
+                <Image src="/logo.svg" alt="" fill sizes="36px" className="object-contain p-1.5" />
               </div>
-
-              {/* Message Bubble */}
-              <div
-                className={`max-w-[85%] sm:max-w-[75%] rounded-2xl px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap relative group ${
-                  isUser
-                    ? "bg-blue-600 text-white rounded-tl-sm shadow-md shadow-blue-600/20"
-                    : "glass-panel bg-slate-900/90 text-slate-200 rounded-tr-sm border-slate-800"
-                }`}
-              >
-                <div>{m.content}</div>
-
-                {/* Speaker icon for assistant message */}
-                {!isUser && (
-                  <button
-                    onClick={() => speakText(m.content, m.id)}
-                    className="absolute -bottom-2 -left-2 p-1 rounded-lg bg-slate-800 text-slate-400 hover:text-blue-400 hover:bg-slate-700 opacity-80 group-hover:opacity-100 transition-opacity"
-                    title="استمع للرسالة بصوت مسموع"
-                  >
-                    <Volume2
-                      className={`w-3.5 h-3.5 ${
-                        speakingId === m.id ? "text-emerald-400 animate-pulse" : ""
-                      }`}
-                    />
-                  </button>
-                )}
-
-                {/* Parsed Action Cards — one per request in the message */}
-                {(m.actions || (m.action ? [m.action] : [])).map((a, idx) => {
-                  const status = m.actions
-                    ? m.actionStatuses?.[idx] || "pending"
-                    : m.actionStatus || "pending";
-                  if (status !== "pending" && status !== "failed") return null;
-                  return (
-                    <ActionCard
-                      key={m.id + "-action-" + idx}
-                      a={a}
-                      index={idx}
-                      total={m.actions?.length || 1}
-                      slotId={m.id + ":" + idx}
-                      draft={m.actionDrafts?.[idx]}
-                      status={status === "failed" ? "failed" : "pending"}
-                      confirming={confirmingId === m.id + ":" + idx}
-                      onConfirm={() => handleConfirmAction(m.id, a, idx)}
-                      onCancel={() => handleCancelAction(m.id, idx)}
-                      onDraftChange={(patch) => setActionDraft(m.id, idx, patch)}
-                    />
-                  );
-                })}
-                {(() => {
-                  const statuses = m.actions
-                    ? m.actions.map((_, i) => m.actionStatuses?.[i] || "pending")
-                    : m.actionStatus
-                      ? [m.actionStatus]
-                      : [];
-                  if (!statuses.length || statuses.some((s) => s === "pending")) return null;
-                  const ok = statuses.filter((s) => s === "confirmed").length;
-                  const failed = statuses.filter((s) => s === "failed").length;
-                  const cancelled = statuses.filter((s) => s === "cancelled").length;
-                  return (
-                    <p className="mt-2 text-[11px] font-bold text-slate-300 bg-slate-900/50 border border-slate-800 rounded-lg px-2.5 py-1.5">
-                      النتيجة: تم تسجيل {ok} ✅
-                      {failed ? ` · فشل ${failed} ❌ (أعد المحاولة من بطاقته)` : ""}
-                      {cancelled ? ` · أُلغي ${cancelled}` : ""}
-                    </p>
-                  );
-                })()}
-                <div
-                  className={`text-[10px] mt-1.5 ${
-                    isUser ? "text-blue-200" : "text-slate-500"
-                  }`}
-                >
-                  {m.createdAt}
-                </div>
+              <div className="chat-bubble-assistant flex items-center gap-3 px-4 py-3">
+                <span className="flex items-center gap-1.5" aria-hidden="true">
+                  <span className="chat-typing-dot" />
+                  <span className="chat-typing-dot" />
+                  <span className="chat-typing-dot" />
+                </span>
+                <span className="text-xs text-[var(--sahby-muted)] font-semibold">{loadingPhrase}</span>
               </div>
             </div>
-          );
-        })}
+          )}
+        </div>
 
-        {loading && (
-          <div className="flex items-center gap-2 text-slate-400 text-xs p-2">
-            <Loader2 className="w-4 h-4 animate-spin text-blue-400" />
-            <span>{loadingPhrase}</span>
-          </div>
+        {showScrollDown && (
+          <button
+            onClick={scrollToBottom}
+            aria-label="النزول لآخر الرسائل"
+            title="النزول لآخر الرسائل"
+            className="chat-msg-in absolute bottom-3 left-4 z-10 w-11 h-11 rounded-full bg-[var(--sahby-surface)] border border-[var(--sahby-line)] text-[var(--sahby-ink)] shadow-lg flex items-center justify-center hover:border-[var(--sahby-gold)] active:scale-95 transition"
+          >
+            <ArrowDown className="w-5 h-5" />
+          </button>
         )}
-
-        <div ref={messagesEndRef} />
       </div>
 
-      {/* Voice Listening Banner */}
-      {isListening && (
-        <div className="px-4 py-2 bg-rose-500/20 border-t border-rose-500/40 flex items-center justify-between text-xs text-rose-300 animate-pulse">
-          <div className="flex items-center gap-2 font-bold">
-            <Mic className="w-4 h-4 text-rose-400" />
-            <span>جاري الاستماع لصوتك الآن... تكلّم بالعامية المصرية (مثال: «سجل 50 جنيه بنزين»)</span>
+      {/* Notices (listening / failures — visible, dismissible, above composer) */}
+      <div className="shrink-0 px-3 sm:px-4 space-y-2 pt-2 bg-[var(--sahby-paper)]">
+        {isListening && (
+          <div className="chat-notice-rose chat-msg-in rounded-2xl px-3.5 py-2 flex items-center justify-between gap-3">
+            <p className="flex items-center gap-2 text-xs font-bold">
+              <span className="w-2 h-2 rounded-full bg-[var(--sahby-danger)] animate-pulse shrink-0" aria-hidden="true" />
+              <span>جاري الاستماع… تكلّم بالعامية (مثال: «سجل 50 جنيه بنزين»)</span>
+            </p>
+            <button
+              onClick={toggleListening}
+              className="min-h-[44px] px-3.5 -my-1.5 rounded-full bg-[var(--sahby-surface)] border border-[var(--sahby-line)] text-[11px] font-bold shrink-0 active:scale-95 transition"
+            >
+              إيقاف
+            </button>
           </div>
-          <button
-            onClick={toggleListening}
-            className="px-2 py-0.5 rounded-lg bg-rose-600 text-white text-[11px] font-bold"
-          >
-            إيقاف
-          </button>
-        </div>
-      )}
+        )}
+        {actionNotice && (
+          <div className="chat-notice-gold chat-msg-in rounded-2xl ps-3.5 pe-1.5 py-1 flex items-center justify-between gap-2">
+            <span className="text-xs font-bold">{actionNotice}</span>
+            <button
+              onClick={() => setActionNotice(null)}
+              aria-label="إغلاق التنبيه"
+              className="w-11 h-11 rounded-full flex items-center justify-center shrink-0 hover:bg-[var(--sahby-surface)]/60 active:scale-95 transition"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+        {voiceNotice && (
+          <div className="chat-notice-gold chat-msg-in rounded-2xl ps-3.5 pe-1.5 py-1 flex items-center justify-between gap-2">
+            <span className="text-xs font-bold">{voiceNotice}</span>
+            <button
+              onClick={() => setVoiceNotice(null)}
+              aria-label="إغلاق تنبيه الصوت"
+              className="w-11 h-11 rounded-full flex items-center justify-center shrink-0 hover:bg-[var(--sahby-surface)]/60 active:scale-95 transition"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+      </div>
 
-      {/* Action notice (ambiguous-card gate / confirm failures) */}
-      {actionNotice && (
-        <div className="px-4 py-2 bg-amber-500/15 border-t border-amber-500/30 flex items-center justify-between gap-3 text-xs text-amber-300">
-          <span className="font-bold">{actionNotice}</span>
+      {/* Quick suggestion chips */}
+      <div className="shrink-0 px-3 sm:px-4 pt-2.5 pb-1 bg-[var(--sahby-paper)] flex items-center gap-2 overflow-x-auto no-scrollbar">
+        {quickChips.map((chip) => (
           <button
-            onClick={() => setActionNotice(null)}
-            className="px-2 py-0.5 rounded-lg bg-amber-600 text-white text-[11px] font-bold shrink-0"
-          >
-            إغلاق
-          </button>
-        </div>
-      )}
-
-      {/* Voice notice (mic/TTS problems are shown, never silent) */}
-      {voiceNotice && (
-        <div className="px-4 py-2 bg-amber-500/15 border-t border-amber-500/30 flex items-center justify-between gap-3 text-xs text-amber-300">
-          <span className="font-bold">{voiceNotice}</span>
-          <button
-            onClick={() => setVoiceNotice(null)}
-            className="px-2 py-0.5 rounded-lg bg-amber-600 text-white text-[11px] font-bold shrink-0"
-          >
-            إغلاق
-          </button>
-        </div>
-      )}
-
-      {/* Quick Suggestion Chips */}
-      <div className="px-4 py-2 border-t border-slate-800/60 bg-slate-950/40 flex items-center gap-2 overflow-x-auto no-scrollbar">
-        {quickChips.map((chip, i) => (
-          <button
-            key={i}
+            key={chip}
             onClick={() => sendMessage(chip)}
-            className="text-[11px] px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-800 shrink-0 transition-colors"
+            className="chat-chip text-[12px] font-semibold px-4 min-h-[40px] rounded-full shrink-0"
           >
             {chip}
           </button>
         ))}
       </div>
 
-      {/* Input Box */}
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          sendMessage();
-        }}
-        className="p-3.5 border-t border-slate-800 bg-slate-900/80 flex items-center gap-2"
-      >
-        {/* Scan receipt photo button */}
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="image/*"
-          className="hidden"
-          onChange={(e) => {
-            const file = e.target.files?.[0];
-            if (file) handleScanFile(file);
+      {/* Composer */}
+      <div className="shrink-0 px-3 sm:px-4 pb-[max(0.85rem,env(safe-area-inset-bottom))] pt-1.5 bg-[var(--sahby-paper)]">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            sendMessage();
           }}
-        />
-        <button
-          type="button"
-          onClick={() => fileInputRef.current?.click()}
-          disabled={loading}
-          title="صوّر فاتورة أو إيصال ويسجل تلقائياً"
-          className="w-11 h-11 rounded-2xl flex items-center justify-center transition-all shrink-0 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 disabled:opacity-40"
+          className="chat-composer flex items-end gap-1.5 p-1.5"
         >
-          <Camera className="w-5 h-5 text-amber-400" />
-        </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            aria-hidden="true"
+            tabIndex={-1}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) handleScanFile(file);
+            }}
+          />
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={loading}
+            aria-label="صوّر فاتورة أو إيصال ويسجل تلقائياً"
+            title="صوّر فاتورة أو إيصال ويسجل تلقائياً"
+            className="w-11 h-11 rounded-full flex items-center justify-center shrink-0 text-[var(--sahby-ink-soft)] hover:bg-[var(--sahby-surface-2)] hover:text-[var(--sahby-gold)] transition disabled:opacity-40 active:scale-95"
+          >
+            <Camera className="w-5 h-5" />
+          </button>
 
-        {/* Voice Input Microphone Button */}
-        <button
-          type="button"
-          onClick={toggleListening}
-          title={isListening ? "إيقاف الاستماع" : "التحدث صوتياً للمساعد"}
-          className={`w-11 h-11 rounded-2xl flex items-center justify-center transition-all shrink-0 ${
-            isListening
-              ? "bg-rose-600 text-white shadow-lg shadow-rose-600/50 animate-bounce"
-              : "bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700"
-          }`}
-        >
-          {isListening ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5 text-blue-400" />}
-        </button>
+          <button
+            type="button"
+            onClick={toggleListening}
+            aria-label={isListening ? "إيقاف الاستماع" : "التحدث صوتياً للمساعد"}
+            aria-pressed={isListening}
+            title={isListening ? "إيقاف الاستماع" : "التحدث صوتياً للمساعد"}
+            className={`relative w-11 h-11 rounded-full flex items-center justify-center shrink-0 transition active:scale-95 ${
+              isListening
+                ? "bg-[var(--sahby-danger)] text-[var(--sahby-surface)] shadow-lg"
+                : "text-[var(--sahby-green)] hover:bg-[var(--sahby-surface-2)]"
+            }`}
+          >
+            {isListening ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
+            {isListening && (
+              <span className="absolute top-1.5 end-1.5 w-2 h-2 rounded-full bg-[var(--sahby-surface)] animate-ping" aria-hidden="true" />
+            )}
+          </button>
 
-        <input
-          type="text"
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          placeholder={isListening ? "جاري الاستماع لصوتك..." : "اكتب سؤالك أو اضغط على المايك للتحدث صوتياً..."}
-          className="flex-1 min-w-0 w-full px-4 py-2.5 bg-slate-950 border border-slate-700 rounded-2xl text-white text-sm placeholder-slate-500 focus:outline-none focus:border-blue-500"
-        />
+          <textarea
+            ref={textareaRef}
+            value={input}
+            rows={1}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                sendMessage();
+              }
+            }}
+            placeholder={isListening ? "جاري الاستماع لصوتك..." : "اكتب رسالتك… أو الصق إشعار بنك"}
+            aria-label="رسالتك للمساعد"
+            className="flex-1 min-w-0 resize-none bg-transparent outline-none text-[15px] leading-6 text-[var(--sahby-ink)] placeholder:text-[var(--sahby-muted)] px-2 py-2.5 max-h-36"
+          />
 
-        <button
-          type="submit"
-          disabled={!input.trim() || loading}
-          className="w-11 h-11 rounded-2xl bg-blue-600 hover:bg-blue-500 text-white flex items-center justify-center transition-all disabled:opacity-40 disabled:hover:bg-blue-600 shadow-md shadow-blue-600/30 shrink-0"
-        >
-          <Send className="w-4 h-4 rotate-180" />
-        </button>
-      </form>
+          <button
+            type="submit"
+            disabled={!input.trim() || loading}
+            aria-label="إرسال"
+            className="w-11 h-11 rounded-full bg-[var(--sahby-green)] text-[var(--sahby-surface)] hover:bg-[var(--sahby-green-2)] flex items-center justify-center transition-all disabled:opacity-35 disabled:hover:bg-[var(--sahby-green)] shadow-md shrink-0 active:scale-95"
+          >
+            <Send className="w-[18px] h-[18px] rotate-180" />
+          </button>
+        </form>
+      </div>
     </div>
   );
 }
