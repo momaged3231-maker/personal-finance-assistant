@@ -1022,6 +1022,19 @@ body input::placeholder, body textarea::placeholder {
   --sahby-muted: #A8B3A4;
   --color-muted: #A8B3A4;
   --btn-primary-fg: #FFFDF8;
+  /* The original warm aliases are literals (not var chains) — flip them too,
+     otherwise surfaces stay cream while only semantic tokens go dark. */
+  --sahby-paper: #0D1F17;
+  --sahby-surface: #1B3126;
+  --sahby-surface-2: #243D2F;
+  --sahby-ink: #F2ECDC;
+  --sahby-ink-soft: #D8D2BE;
+  --sahby-line: #2E4A3A;
+  --sahby-green: #2A9A74;
+  --sahby-green-2: #35B58A;
+  --sahby-gold: #C9A44C;
+  --sahby-gold-soft: #3A3018;
+  --sahby-danger: #E08A80;
 }
 
 @media (prefers-reduced-motion: reduce) {
