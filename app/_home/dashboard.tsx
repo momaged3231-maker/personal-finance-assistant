@@ -14,6 +14,8 @@ import SmartParserModal from "@/components/dashboard/SmartParserModal";
 import { getCached, setCached } from "@/lib/client-cache";
 import Button from "@/components/ui/Button";
 import Card from "@/components/ui/Card";
+import Sparkline from "@/components/dashboard/Sparkline";
+import BulletBar from "@/components/dashboard/BulletBar";
 import {
   Loader2,
   Share2,
@@ -22,7 +24,7 @@ import {
   Target,
   ArrowUpRight,
 } from "lucide-react";
-import { Account, Transaction } from "@/lib/types";
+import { Account, Transaction, formatEgp, CategoryBudgetItem } from "@/lib/types";
 
 interface DashboardData {
   accounts: Account[];
@@ -34,6 +36,11 @@ interface DashboardData {
   recentTransactions: Transaction[];
   totalBalance: number;
   settings?: Record<string, string>;
+  /** Phase-3 dashboard v2 fields (obligations-aware hero + budgets + sparkline). */
+  available?: number;
+  totalObligations?: number;
+  budgets?: CategoryBudgetItem[];
+  dailySparkline?: Array<{ date: string; expense: number; net: number }>;
 }
 
 export default function DashboardPage() {
@@ -121,7 +128,8 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-5 animate-in fade-in duration-100">
-      {/* Editorial hero — Warm Arabic Editorial × Bento */}
+      {/* Editorial hero + Available-money tile — Warm Arabic Editorial × Bento v2 */}
+      <div className="bento-grid">
       <Card as="header" className="bento-hero flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <span className="editorial-kicker">صحبي · متابعتك المالية</span>
@@ -159,11 +167,43 @@ export default function DashboardPage() {
         </div>
       </Card>
 
+      {/* Available-money hero tile (2x2 feel at xl next to the greeting) */}
+      <section className="bento-card bento-third" aria-label="المتاح لك بعد الالتزامات">
+        <span className="editorial-kicker">المتاح لك</span>
+        <p className="ink-stat mt-2 text-3xl font-black">{formatEgp(data.available ?? data.totalBalance)}</p>
+        <p className="text-[11px] text-slate-400 mt-1">
+          إجمالي الفلوس: {formatEgp(data.totalBalance)} · التزامات الشهر: {formatEgp(data.totalObligations ?? 0)}
+        </p>
+        <Sparkline values={(data.dailySparkline || []).map((d) => d.expense)} className="mt-3" />
+        <p className="text-[10px] text-slate-500 mt-1">مصروفات آخر 14 يوم</p>
+      </section>
+      </div>
+
       <div className="bento-grid">
       {/* Large Cards: دخل النهارده - مصروف النهارده - صافي النهارده */}
       <section className="bento-card bento-wide">
         <DailySummaryCards summary={data.todaySummary} />
       </section>
+
+      {/* Budget bullets (Phase-3 v2): worst categories first, target markers */}
+      {data.budgets && data.budgets.length > 0 && (
+        <section className="bento-card bento-wide">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-bold text-white">حدود الميزانية</h3>
+            <Link href="/analytics#budgets" className="text-[11px] font-bold text-emerald-300 hover:underline">
+              كل التحليلات
+            </Link>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4 mt-3">
+            {[...data.budgets]
+              .sort((x, y) => y.percentage - x.percentage)
+              .slice(0, 4)
+              .map((b) => (
+                <BulletBar key={b.category} label={b.category} spent={b.spent_amount} limit={b.monthly_limit} format={formatEgp} />
+              ))}
+          </div>
+        </section>
+      )}
 
       {/* Quick Navigation to New Features (الجمعيات والديون والأهداف) */}
       <section className="bento-card bento-wide grid grid-cols-1 sm:grid-cols-2 gap-3">

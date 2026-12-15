@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { formatEgp, CategoryBudgetItem } from "@/lib/types";
 import { getCached, setCached } from "@/lib/client-cache";
+import BulletBar from "@/components/dashboard/BulletBar";
 
 interface AnalyticsData {
   today: {
@@ -303,28 +304,8 @@ export default function AnalyticsPage() {
                     </span>
                   </div>
 
-                  {/* Progress bar */}
-                  <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden mb-1">
-                    <div
-                      className={`h-full rounded-full transition-all duration-500 ${
-                        isExceeded
-                          ? "bg-rose-500"
-                          : isWarning
-                          ? "bg-amber-500"
-                          : "bg-emerald-500"
-                      }`}
-                      style={{ width: `${Math.min(100, b.percentage)}%` }}
-                    />
-                  </div>
-
-                  <div className="flex justify-between text-[11px] text-slate-400">
-                    <span>نسبة الاستهلاك: {b.percentage}%</span>
-                    <span>
-                      {b.monthly_limit - b.spent_amount >= 0
-                        ? `متبقي: ${formatEgp(b.monthly_limit - b.spent_amount)}`
-                        : `عجز: ${formatEgp(Math.abs(b.monthly_limit - b.spent_amount))}`}
-                    </span>
-                  </div>
+                  {/* Bullet chart: qualitative zones + target marker (Phase 3) */}
+                  <BulletBar spent={b.spent_amount} limit={b.monthly_limit} format={formatEgp} />
                 </div>
               );
             })}
