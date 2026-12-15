@@ -63,6 +63,7 @@ test("rich text + scroll guard: bold renders safely, programmatic scrolls do not
   assert.equal(row.includes("dangerouslySetInnerHTML"), false, "no innerHTML injection surface");
   const chat = read("components/assistant/ChatBox.tsx");
   assert.ok(chat.includes("programmaticScrollRef"), "programmatic scroll guard");
+  assert.ok(chat.includes("scrollRef.current.scrollTop = scrollRef.current.scrollHeight"), "exact landing after content growth");
   assert.ok(chat.includes("hasScrolledRef.current = false"), "history load jumps instantly to latest");
 });
 
