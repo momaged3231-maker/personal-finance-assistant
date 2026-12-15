@@ -296,17 +296,6 @@ export default function Navbar() {
                 </>
               )}
 
-              {/* Theme toggle (Warm Editorial light/dark from same tokens) */}
-              <button
-                type="button"
-                onClick={toggleTheme}
-                aria-label={isDark ? "التبديل للوضع الفاتح" : "التبديل للوضع الليلي"}
-                aria-pressed={isDark}
-                className="p-2 rounded-xl border border-slate-700 bg-slate-800/70 text-slate-300 hover:text-emerald-300 transition-colors cursor-pointer min-h-[44px] min-w-[44px] flex items-center justify-center"
-              >
-                {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-              </button>
-
               {/* User Session Pill */}
               {session?.authenticated ? (
                 <div className="flex items-center gap-2 pl-1 border-r border-slate-800 pr-2 mr-1">
@@ -345,6 +334,18 @@ export default function Navbar() {
                 </div>
               )}
             </div>
+
+            {/* Theme toggle — outside the lg-only cluster so it is reachable
+                on mobile and tablet too (Warm Editorial light/dark). */}
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={isDark ? "التبديل للوضع الفاتح" : "التبديل للوضع الليلي"}
+              aria-pressed={isDark}
+              className="p-2 rounded-xl border border-slate-700 bg-slate-800/70 text-slate-300 hover:text-emerald-300 transition-colors cursor-pointer min-h-[44px] min-w-[44px] flex items-center justify-center shrink-0"
+            >
+              {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
 
             {/* Tablet Navigation fallback */}
             <div className="hidden md:flex lg:hidden items-center gap-1.5">
