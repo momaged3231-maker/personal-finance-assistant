@@ -45,6 +45,8 @@ import {
   generateWhatsAppSummaryText,
 } from "@/lib/finance";
 import { assertPiastres, egpToPiastresStrict, resolvePiastres } from "@/lib/money";
+import { getObligationsOverview } from "@/lib/ai";
+import { addDaysToDateString, getTodayDateString } from "@/lib/types";
 
 /**
  * Canonical amount contract (see lib/money.ts):
@@ -159,7 +161,7 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    // Default: Dashboard data for active user
+    // Default: Dashboard data for active user (+ v2 hero/budget/sparkline fields)
     const accounts = await getAccounts(userId);
     const todaySummary = await getDailySummary(undefined, userId);
     const recentTransactions = await getRecentTransactions(15, userId);
@@ -168,6 +170,17 @@ export async function GET(req: NextRequest) {
       superAdmin: resolvePlatformRole(actorUser) === "super_admin",
     });
     const totalBalance = accounts.reduce((acc, a) => acc + a.balance, 0);
+    const [obligations, budgets, dailySparkline] = await Promise.all([
+      getObligationsOverview(userId),
+      getCategoryBudgets(undefined, userId),
+      Promise.all(
+        Array.from({ length: 14 }, async (_, i) => {
+          const date = addDaysToDateString(getTodayDateString(), i - 13);
+          const s = await getDailySummary(date, userId);
+          return { date, expense: s.expense, net: s.net };
+        })
+      ),
+    ]);
 
     return NextResponse.json({
       accounts,
@@ -176,6 +189,10 @@ export async function GET(req: NextRequest) {
       categories,
       settings,
       totalBalance,
+      available: obligations.available,
+      totalObligations: obligations.totalObligations,
+      budgets,
+      dailySparkline,
     });
   } catch (error: unknown) {
     console.error("API GET Error:", error);
