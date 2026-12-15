@@ -271,8 +271,12 @@ test("owner directive regression: finance settings endpoint blocks/strips AI key
     assert.equal(src.includes("isCurrentUserAdmin"), false, rel);
   }
   const ai = readFileSync(join(root, "lib/ai.ts"), "utf8");
+  const persona = readFileSync(join(root, "lib/ai/persona.ts"), "utf8");
   const prompts = readFileSync(join(root, "lib/ai/prompts.ts"), "utf8");
-  assert.equal(ai.includes("sysSettings.assistant_name"), true, "persona resolves platform-first");
+  assert.equal(persona.includes("getSystemSettings"), true, "persona source is system_settings only");
+  assert.equal(persona.includes("assistant_name"), true, "persona resolves platform settings");
+  assert.equal(ai.includes("loadPersonaSettings()"), true, "ai.ts loads persona via the single-source loader");
+  assert.equal(ai.includes("getAiConfigOwnerId"), false, "persona never picks an admin row");
   assert.equal(prompts.includes("customPersona ? `"), true, "custom persona is actually injected into the prompt");
   assert.equal(prompts.includes("aiTone ? `"), true, "tone is actually injected into the prompt");
 });

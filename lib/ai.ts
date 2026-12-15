@@ -5,13 +5,15 @@ import {
   getDebts,
   getSavingsGoals,
   getExpenseCategoriesBreakdown,
-  getSettings,
-  getSystemSettings,
   getRecentTransactions,
 } from "./finance";
 import { getUpcomingBills } from "./bills";
 import { requireTenantUserId } from "./user-session";
-import { searchKnowledge } from "./knowledge";
+import {
+  searchKnowledgeDetailed,
+  isFactSensitiveQuestion,
+  buildKnowledgeNotice,
+} from "./knowledge";
 import type { AssistantResponse } from "./types";
 import { handleLocalEgyptianQuery } from "./ai/local-parser";
 import {
@@ -23,7 +25,8 @@ import {
   saveAiMessage,
 } from "./ai/memory";
 import { getObligationsOverview } from "./ai/obligations";
-import { chatWithFallback, getAiProviderConfig, getAiConfigOwnerId } from "./ai/providers";
+import { chatWithFallback, getAiProviderConfig } from "./ai/providers";
+import { loadPersonaSettings } from "./ai/persona";
 import { getBudgetAlertsText, getHabitsText, getSpendingPaceInfo } from "./ai/insights";
 import { parseActionReply } from "./ai/actions";
 import { buildSystemPrompt } from "./ai/prompts";
@@ -55,6 +58,22 @@ export { handleLocalEgyptianQuery } from "./ai/local-parser";
 
 export async function processAssistantMessage(userPrompt: string, userId: number): Promise<AssistantResponse> {
   userId = requireTenantUserId(userId);
+  // Per-request timing instrumentation (PR-36, durations only — no content):
+  // local vs RAG vs financial-context vs persona vs model generation, so
+  // latency attribution is measured before any model change is considered.
+  const requestId = crypto.randomUUID();
+  const tStart = Date.now();
+  const timings: Record<string, number> = {};
+  const logTimings = (outcome: string) =>
+    console.info(
+      JSON.stringify({
+        event: "assistant_stage_timing",
+        requestId,
+        outcome,
+        ...timings,
+        totalMs: Date.now() - tStart,
+      })
+    );
   const config = await getAiProviderConfig(userId);
 
   // Persist the user's message so we can keep a conversation memory
@@ -64,9 +83,12 @@ export async function processAssistantMessage(userPrompt: string, userId: number
   // ~20 known intents (expense/income/transfer, debts, goals, bills, budgets,
   // delete/correct, notifications, briefs, pace, alerts). Only free-form
   // questions fall through to the LLM.
+  const tLocal = Date.now();
   const localResult = await handleLocalEgyptianQuery(userPrompt, userId);
+  timings.localMs = Date.now() - tLocal;
   if (!localResult.unhandledByLocal) {
     if (localResult.text) await saveAiMessage(userId, "assistant", localResult.text);
+    logTimings("local");
     return localResult;
   }
 
@@ -74,20 +96,32 @@ export async function processAssistantMessage(userPrompt: string, userId: number
 
   // RAG: retrieve relevant knowledge chunks for this question — used both in
   // the LLM system prompt AND appended to the local reply when no key exists.
-  const knowledgeHits = await searchKnowledge(userPrompt, 4);
+  // Failures are logged inside searchKnowledgeDetailed (stage+requestId) and
+  // surface here as ok=false → for fact-sensitive questions the assistant
+  // states it could not verify instead of guessing a fee/limit/rate.
+  const tRag = Date.now();
+  const rag = await searchKnowledgeDetailed(userPrompt, 4, { requestId });
+  timings.ragMs = Date.now() - tRag;
+  const knowledgeHits = rag.hits;
   const knowledgeBlock = knowledgeHits.length
     ? `\n\n📚 من قاعدة المعرفة:\n${knowledgeHits
-        .map((h: { title: string; content: string }) => `• [${h.title}] ${h.content}`)
+        .map((h) => `• [${h.title}] ${h.content}`)
         .join("\n")}`
     : "";
+  const knowledgeNotice = buildKnowledgeNotice(
+    isFactSensitiveQuestion(userPrompt),
+    rag.ok && knowledgeHits.length > 0
+  );
 
   if (!config.apiKey) {
     // No LLM configured → keep the friendly local reply + knowledge hits
-    if (knowledgeBlock) {
-      result = { text: `${localResult.text}${knowledgeBlock}` };
-    }
+    // (+ an explicit cannot-verify note for fact-sensitive questions).
+    result = {
+      text: `${localResult.text}${knowledgeBlock}${knowledgeNotice ? `\n\n⚠️ ${knowledgeNotice.userNotice}` : ""}`,
+    };
   } else {
     try {
+      const tContext = Date.now();
       const accounts = await getAccounts(userId);
       const today = await getDailySummary(undefined, userId);
       const month = await getMonthlySummary(undefined, userId);
@@ -105,19 +139,20 @@ export async function processAssistantMessage(userPrompt: string, userId: number
       // Long-term memory: rolling summary + the user's own notes
       const memorySummary = await getLatestMemorySummary(userId);
       const userMemoryNotes = await getUserMemoryNotes(userId);
+      timings.contextMs = Date.now() - tContext;
 
-      // Persona: platform-owned (system_settings first, legacy admin row as
-      // fallback) — name, custom instructions and tone are injected below.
-      const sysSettings = await getSystemSettings().catch(() => ({} as Record<string, string>));
-      const adminSettings = await getSettings(await getAiConfigOwnerId(userId));
-      const assistantName = sysSettings.assistant_name || adminSettings.assistant_name || "صحبي";
-      const customPersona = String(sysSettings.assistant_persona || adminSettings.assistant_persona || "").trim();
-      const aiTone = String(sysSettings.ai_tone || adminSettings.ai_tone || "").trim();
+      // Persona: platform `system_settings` ONLY (PR-36) — no legacy
+      // first-admin fallback. Read failures are logged inside the loader
+      // and degrade to explicit defaults; see lib/ai/persona.ts.
+      const tPersona = Date.now();
+      const { assistantName, customPersona, aiTone } = await loadPersonaSettings();
+      timings.personaMs = Date.now() - tPersona;
 
       const systemPrompt = buildSystemPrompt({
         assistantName, today, accounts, month, topExpenses, recent, obligations,
         budgetAlertsText: budgetAlerts.text, paceInfo, habitsText, upcomingBills,
         debtsList, goalsList, memorySummary, userMemoryNotes, knowledgeHits,
+        knowledgeNotice: knowledgeNotice?.promptNotice,
         customPersona, aiTone,
       });
       const chatMessages = [
@@ -128,12 +163,14 @@ export async function processAssistantMessage(userPrompt: string, userId: number
 
       // Provider chain: primary first, then admin-configured fallbacks when
       // the primary's credits/quota run out.
+      const tModel = Date.now();
       const { content, usedProvider, usedModel } = await chatWithFallback({
         userId,
         messages: chatMessages,
         maxTokens: 800,
         temperature: 0.3,
       });
+      timings.modelMs = Date.now() - tModel;
 
       // Check for ACTION_JSON (parses both old & new action types)
       result = parseActionReply(content, accounts);
@@ -153,8 +190,12 @@ export async function processAssistantMessage(userPrompt: string, userId: number
       const baseText = /كل المساعدين فشلوا|401|402|credits|quota|insufficient|payment|unauthorized/i.test(msg)
         ? `${localResult.text}\n\n⚠️ ملحوظة صغيرة: كل المساعدين المهيأين خلص كريديتهم أو فيه مشكلة في المفاتيح حالياً. كل حاجة ماشية تمام على بالمساعد المحلي في أثناء كده. 💪`
         : localResult.text;
-      result = { text: knowledgeBlock ? `${baseText}${knowledgeBlock}` : baseText };
+      result = {
+        text: `${baseText}${knowledgeBlock}${knowledgeNotice ? `\n\n⚠️ ${knowledgeNotice.userNotice}` : ""}`,
+      };
     }
+    timings.ragOk = rag.ok ? 1 : 0;
+    logTimings(config.apiKey ? "llm" : "no-key-knowledge");
   }
 
   // Persist the assistant reply so memory keeps the full conversation

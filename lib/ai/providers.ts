@@ -23,6 +23,7 @@ export async function getAiProviderConfig(userId: number): Promise<AiProviderCon
     .from("users")
     .select("id")
     .eq("is_admin", true)
+    .order("id", { ascending: true })
     .limit(1)
     .maybeSingle();
   const configOwnerId = ((adminRow?.id as number | undefined) ?? userId) as number;
@@ -57,13 +58,17 @@ export interface FallbackProvider {
   model: string;
 }
 
-// Resolve the admin settings owner id (AI config lives on the admin row).
+// Resolve the admin settings owner id (AI provider KEYS legacy fallback).
+// Deterministic: smallest admin id wins — never an unordered "first row".
+// NOTE: this is ONLY for legacy provider-key storage. Persona/settings of
+// identity come exclusively from system_settings (lib/ai/persona.ts).
 export async function getAiConfigOwnerId(userId: number): Promise<number> {
   const client = requireSupabase();
   const { data: adminRow } = await client
     .from("users")
     .select("id")
     .eq("is_admin", true)
+    .order("id", { ascending: true })
     .limit(1)
     .maybeSingle();
   return ((adminRow?.id as number | undefined) ?? userId) as number;

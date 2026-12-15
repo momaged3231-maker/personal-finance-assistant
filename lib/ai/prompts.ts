@@ -24,16 +24,48 @@ export interface SystemPromptInput {
   goalsList: Array<Record<string, unknown>> | null;
   memorySummary: { summary: string } | null;
   userMemoryNotes: string;
-  knowledgeHits: Array<{ title: string; content: string }>;
+  knowledgeHits: Array<{
+    title: string;
+    content: string;
+    source?: string | null;
+    documentRef?: string | null;
+    originalFilename?: string | null;
+    version?: string | null;
+    reviewDate?: string | null;
+    effectiveFrom?: string | null;
+    effectiveUntil?: string | null;
+    isCurrent?: boolean;
+    isExpired?: boolean;
+  }>;
+  /** Set when a fact-sensitive question has no reliable knowledge hit. */
+  knowledgeNotice?: string;
   customPersona: string;
   aiTone: string;
+}
+
+// Provenance label for one knowledge hit: ref/version/dates/source/status
+// so the model can cite the exact document and prefer current editions.
+function knowledgeHitLabel(h: SystemPromptInput["knowledgeHits"][number]): string {
+  const parts: string[] = [];
+  const ref = h.documentRef || h.originalFilename;
+  if (ref) parts.push(`مرجع ${ref}`);
+  if (h.version) parts.push(`إصدار ${h.version}`);
+  if (h.reviewDate) parts.push(`مراجعة ${h.reviewDate}`);
+  if (h.effectiveFrom || h.effectiveUntil) {
+    parts.push(`سريان ${h.effectiveFrom || "…"} ← ${h.effectiveUntil || "…"}`);
+  } else {
+    parts.push("بدون تاريخ سريان مستقل موضح");
+  }
+  if (h.source) parts.push(`المصدر: ${h.source}`);
+  parts.push(h.isExpired ? "الحالة: منتهي السريان" : h.isCurrent === false ? "الحالة: مستبدَل" : "الحالة: ساري");
+  return parts.join("؛ ");
 }
 
 export function buildSystemPrompt(p: SystemPromptInput): string {
   const {
     assistantName, today, accounts, month, topExpenses, recent, obligations,
     budgetAlertsText, paceInfo, habitsText, upcomingBills, debtsList, goalsList,
-    memorySummary, userMemoryNotes, knowledgeHits, customPersona, aiTone,
+    memorySummary, userMemoryNotes, knowledgeHits, knowledgeNotice, customPersona, aiTone,
   } = p;
   return `أنت "${assistantName}" — المساعد المالي الشخصي الذكي لواحد مصري ("${assistantName}" بدل ما ينادى "مساعدك المالي اليومي").
 اللغة: مصري ودي وسريع وفاهم طبيعة المصاريف في مصر (القهوة، السجائر، البنزين، السوبرماركت، فودافون كاش، العمولات، المرتب).
@@ -60,7 +92,8 @@ export function buildSystemPrompt(p: SystemPromptInput): string {
 - أهداف الادخار: ${goalsList && goalsList.length ? goalsList.map((g) => `${g.title} (${piastresToEgp(Number(g.current_amount) || 0)} من ${piastresToEgp(Number(g.target_amount) || 0)})`).join("، ") : "لا يوجد"}
 ${memorySummary ? `- ذاكرة طويلة المدى (ملخص محادثات قديمة): ${memorySummary.summary.replace(/\n/g, " | ").slice(0, 1500)}` : ""}
 ${userMemoryNotes ? `- ملاحظات المستخدم عن نفسه (ذاكرة دائمة كتبها بنفسه): ${userMemoryNotes.replace(/\n/g, " | ")}` : ""}
-${knowledgeHits.length > 0 ? `- معرفة من قاعدة المعرفة (استخدمها لو وثّقت السؤال):\n${knowledgeHits.map((h: { title: string; content: string }) => `  • [${h.title}] ${h.content.replace(/\n/g, " ")}`).join("\n")}` : ""}
+${knowledgeHits.length > 0 ? `- معرفة من قاعدة المعرفة (مرتبة حسب الصلة، الساري أولاً — استخدمها لو وثّقت السؤال واذكر مرجعها وتاريخها):\n${knowledgeHits.map((h) => `  • [${h.title} | ${knowledgeHitLabel(h)}] ${h.content.replace(/\n/g, " ")}`).join("\n")}` : ""}
+${knowledgeNotice ? `- ${knowledgeNotice}` : ""}
 ${customPersona ? `- تعليمات إضافية من إدارة المنصة عن شخصيتك وأسلوبك: ${customPersona.replace(/\n/g, " | ")}` : ""}
 ${aiTone ? `- أسلوب الرد المطلوب من إدارة المنصة: ${aiTone.replace(/\n/g, " | ")}` : ""}
 
@@ -90,5 +123,6 @@ ${aiTone ? `- أسلوب الرد المطلوب من إدارة المنصة: $
 6. لو سأل «المتاح كام؟» أو «اقدر أصرف كام؟»: اعتمد رقم «المتاح بعد الالتزامات» واذكر الالتزامات المسجلة (أسماء المبالغ) اللي داخلة في الخصم.
 7. لو سأل «لو صرفت [مبلغ]؟» أو «هقدر أدفع كام؟»: اعرض أثر القرار للأرقام بس (الرصيد الحالي، الالتزامات القادمة، المتاح بعدها، وبعد المصروف المذكور) من غير ما تحكم «اشتري/ماتشتريش»، واضيف دايماً إن النتيجة مبنية على البيانات المسجلة ولو فيه مصاريف غير مسجلة الرقم يختلف.
 8. لو سأل «لمحة» أو «برايف» أو «وتيرة الصرف» أو «تنبيهات الميزانية»: استخدم البيانات الموجودة أعلاه (تنبيهات الميزانية / وتيرة الصرف / الفواتير القادمة / الأهداف) ورد بشكل كامل منظم ومفيد.
-9. العادات المتكررة موجودة في سطر «عادات المستخدم المتكررة» — اعتمدها لو اتسألت عن نمط صرفك.`;
+9. العادات المتكررة موجودة في سطر «عادات المستخدم المتكررة» — اعتمدها لو اتسألت عن نمط صرفك.
+10. أسئلة الرسوم والحدود والضرائب والعوائد: اعتمد فقط نتائج «معرفة من قاعدة المعرفة» أعلاه وفضل النسخ ذات الحالة «ساري» على المنتهية/المستبدلة، واذكر مرجع المستند (document_ref) وتاريخ المراجعة/السريان كما هو مكتوب. لو المعلومة مش موجودة في النتائج أو جالك تنبيه «تعذر التحقق»: صرّح إنك مش قادر تتحقق من مصدر موثوق حالياً، وممنوع تخمّن أي رقم أو حد أو نسبة.`;
 }
