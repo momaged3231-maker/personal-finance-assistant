@@ -3,6 +3,10 @@ import { requirePlatformAccess } from "@/lib/auth";
 import { getSettings, getSystemSettings } from "@/lib/finance";
 import { resolveStoredProviderKey } from "@/lib/platform";
 import { AI_PROVIDERS } from "@/lib/providers";
+import { getBenchmarkCase, scoreBenchmarkCase } from "@/lib/ai/benchmark";
+
+// Benchmark calls run streamed model calls (up to ~90s server-side timeout).
+export const maxDuration = 120;
 
 export async function POST(req: NextRequest) {
   try {
@@ -17,7 +21,7 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json();
-    const { baseUrl, apiKey, model, provider } = body;
+    const { baseUrl, apiKey, model, provider, benchmarkCase } = body;
 
     if (!model || !String(model).trim()) {
       return NextResponse.json(
@@ -52,6 +56,124 @@ export async function POST(req: NextRequest) {
 
     const catalogBase = AI_PROVIDERS.find((p) => p.id === providerId)?.baseUrl;
     const base = (baseUrl || catalogBase || "https://openrouter.ai/api/v1").trim().replace(/\/+$/, "");
+
+    // PR-38 benchmark mode (evaluation only, super-admin): run ONE golden
+    // case with stream:true, measuring TTFT (first content chunk) and
+    // total latency, then deterministic scoring. Stored keys stay
+    // server-side; the reply never contains key material.
+    if (benchmarkCase) {
+      const bench = getBenchmarkCase(String(benchmarkCase));
+      if (!bench) {
+        return NextResponse.json({ ok: false, message: "حالة بنشمارك غير معروفة" }, { status: 400 });
+      }
+      const started = Date.now();
+      let ttftMs: number | null = null;
+      let chunks = 0;
+      let content = "";
+      let usage: unknown = null;
+      const consumeLine = (line: string) => {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith("data:")) return;
+        const payload = trimmed.slice(5).trim();
+        if (!payload || payload === "[DONE]") return;
+        try {
+          const json = JSON.parse(payload) as {
+            choices?: Array<{ delta?: { content?: unknown }; message?: { content?: unknown } }>;
+            usage?: unknown;
+          };
+          const delta = json.choices?.[0]?.delta?.content || json.choices?.[0]?.message?.content || "";
+          if (delta) {
+            if (ttftMs === null) ttftMs = Date.now() - started;
+            chunks += 1;
+            content += String(delta);
+            if (content.length > 12_000) content = content.slice(0, 12_000);
+          }
+          if (json.usage) usage = json.usage;
+        } catch {
+          // partial JSON line — ignore
+        }
+      };
+      try {
+        const res = await fetch(`${base}/chat/completions`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${effectiveKey}`, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            model: String(model).trim(),
+            stream: true,
+            messages: [
+              { role: "system", content: bench.system },
+              { role: "user", content: bench.user },
+            ],
+            max_tokens: 600,
+            temperature: 0,
+          }),
+          signal: AbortSignal.timeout(90_000),
+        });
+        if (!res.ok || !res.body) {
+          const detail = res.ok ? "empty body" : (await res.text().catch(() => "")).slice(0, 200);
+          return NextResponse.json({
+            ok: false,
+            benchmark: {
+              caseId: bench.id, provider: providerId, model: String(model).trim(),
+              latencyMs: Date.now() - started, ttftMs, pass: false, checks: [], httpStatus: res.status, detail,
+            },
+          });
+        }
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() || "";
+          for (const line of lines) consumeLine(line);
+        }
+        if (buffer) consumeLine(buffer);
+        // Non-streaming provider fallback: whole-body JSON in one chunk.
+        if (!content && buffer) {
+          try {
+            const json = JSON.parse(buffer) as {
+              choices?: Array<{ delta?: { content?: unknown }; message?: { content?: unknown } }>;
+            };
+            const whole = json.choices?.[0]?.message?.content;
+            if (whole) {
+              if (ttftMs === null) ttftMs = Date.now() - started;
+              content = String(whole);
+            }
+          } catch {
+            // truly empty content — scoring below will fail the case
+          }
+        }
+      } catch (e) {
+        return NextResponse.json({
+          ok: false,
+          benchmark: {
+            caseId: bench.id, provider: providerId, model: String(model).trim(),
+            latencyMs: Date.now() - started, ttftMs, pass: false, checks: [],
+            detail: e instanceof Error ? e.message.slice(0, 200) : "stream failed",
+          },
+        });
+      }
+      const score = scoreBenchmarkCase(bench.id, content);
+      return NextResponse.json({
+        ok: true,
+        benchmark: {
+          caseId: bench.id,
+          title: bench.title,
+          provider: providerId,
+          model: String(model).trim(),
+          latencyMs: Date.now() - started,
+          ttftMs,
+          chunks,
+          usage,
+          pass: score.pass,
+          checks: score.checks,
+          contentSnippet: content.slice(0, 400),
+        },
+      });
+    }
 
     // Try the real chat completion with a tiny prompt
     const res = await fetch(`${base}/chat/completions`, {
