@@ -75,6 +75,11 @@ export default function ChatBox() {
     el.scrollTo({ top: el.scrollHeight, behavior });
     window.setTimeout(() => {
       programmaticScrollRef.current = false;
+      // Content can grow after the scroll starts (typing bubble replaced
+      // by a taller answer, deferred row actualization) — land exactly.
+      if (nearBottomRef.current && scrollRef.current) {
+        scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+      }
     }, 700);
   }
 
