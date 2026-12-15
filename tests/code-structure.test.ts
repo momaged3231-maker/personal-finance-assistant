@@ -35,7 +35,9 @@ test("phase 2: lib/ai.ts is a thin facade over lib/ai/* modules", () => {
 test("phase 2: ChatBox delegates voice + action cards; debts page delegates data", () => {
   const chat = readFileSync(join(root, "components/assistant/ChatBox.tsx"), "utf8");
   assert.equal(chat.includes("useAssistantVoice"), true);
-  assert.equal(chat.includes("ActionCard"), true);
+  assert.equal(chat.includes("ChatRow"), true, "rows delegate rendering (PR-40 memo split)");
+  const row = readFileSync(join(root, "components/assistant/ChatRow.tsx"), "utf8");
+  assert.equal(row.includes("ActionCard"), true, "cards render via ChatRow");
   assert.equal(chat.includes("SpeechRecognition"), false, "recognition lives in the hook now");
   assert.equal(lines("components/assistant/ChatBox.tsx") < 700, true, "ChatBox shrank from 923 lines");
 

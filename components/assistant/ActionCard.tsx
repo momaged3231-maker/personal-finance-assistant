@@ -29,10 +29,10 @@ export function actionTypeLabel(type: string): string {
 }
 
 export function actionTypeColor(type: string): string {
-  if (type === "expense") return "bg-rose-500/20 text-rose-400";
-  if (type === "income") return "bg-emerald-500/20 text-emerald-400";
-  if (type === "transfer") return "bg-blue-500/20 text-blue-400";
-  return "bg-indigo-500/20 text-indigo-300";
+  if (type === "expense") return "chat-badge-expense";
+  if (type === "income") return "chat-badge-income";
+  if (type === "transfer") return "chat-badge-transfer";
+  return "chat-badge-other";
 }
 
 export function actionAmountLabel(type: string): string {
@@ -83,13 +83,13 @@ export default function ActionCard({
 
   return (
     <div
-      className={`mt-3 p-3.5 rounded-2xl bg-slate-950/80 border space-y-3 ${
-        failed ? "border-rose-500/50" : "border-indigo-500/40"
+      className={`chat-action-card p-4 rounded-[20px] border space-y-3 ${
+        failed ? "chat-action-card-failed" : ""
       }`}
     >
-      <div className="flex items-center justify-between text-xs pb-2 border-b border-slate-800">
-        <span className="font-bold text-indigo-300 flex items-center gap-1.5">
-          <Sparkles className="w-3.5 h-3.5" />
+      <div className="flex items-center justify-between text-xs pb-2.5 border-b border-[var(--sahby-line)]">
+        <span className="font-bold text-[var(--sahby-ink)] flex items-center gap-1.5">
+          <Sparkles className="w-3.5 h-3.5 text-[var(--sahby-gold)]" />
           {failed ? "فشل — أعد المحاولة" : total > 1
             ? `طلب ${index + 1} من ${total}`
             : a.type === "transaction_delete" || a.type === "debt_delete" || a.type === "savings_goal_delete"
@@ -104,26 +104,26 @@ export default function ActionCard({
       <div className="grid grid-cols-2 gap-2 text-xs">
         {!NO_AMOUNT_TYPES.has(a.type) && !(a.type === "transaction_update" && a.amount === 0) && (
           <div>
-            <span className="text-slate-400 block text-[10px]">{actionAmountLabel(a.type)}:</span>
-            <span className="font-black text-white text-base">
+            <span className="text-[var(--sahby-muted)] block text-[10px]">{actionAmountLabel(a.type)}:</span>
+            <span className="font-black text-[var(--sahby-ink)] text-base">
               {formatEgp(a.type === "savings_goal_create" ? a.targetAmount || a.amount : a.amount)}
             </span>
           </div>
         )}
         <div>
-          <span className="text-slate-400 block text-[10px]">الوصف:</span>
-          <span className="font-bold text-slate-200">{a.description}</span>
+          <span className="text-[var(--sahby-muted)] block text-[10px]">الوصف:</span>
+          <span className="font-bold text-[var(--sahby-ink)]">{a.description}</span>
         </div>
         {SHOW_ACCOUNT_TYPES.has(a.type) && (
           <div>
-            <span className="text-slate-400 block text-[10px]">الحساب:</span>
-            <span className="font-semibold text-slate-300">
+            <span className="text-[var(--sahby-muted)] block text-[10px]">الحساب:</span>
+            <span className="font-semibold text-[var(--sahby-ink-soft)]">
               {a.type === "transfer" ? `${a.accountName} ➔ ${a.toAccountName}` : a.accountName}
             </span>
           </div>
         )}
         <div>
-          <span className="text-slate-400 block text-[10px]">التصنيف:</span>
+          <span className="text-[var(--sahby-muted)] block text-[10px]">التصنيف:</span>
           {isMoneyTx ? (
             <Select
               value={effCategory}
@@ -138,14 +138,14 @@ export default function ActionCard({
               ))}
             </Select>
           ) : (
-            <span className="font-semibold text-slate-300">{a.category}</span>
+            <span className="font-semibold text-[var(--sahby-ink-soft)]">{a.category}</span>
           )}
         </div>
       </div>
 
       {isMoneyTx && (
         <div className="flex items-center gap-2">
-          <label className="text-[11px] font-bold text-slate-300 shrink-0" htmlFor={slotId + "-type"}>
+          <label className="text-[11px] font-bold text-[var(--sahby-ink-soft)] shrink-0" htmlFor={slotId + "-type"}>
             النوع:
           </label>
           <Select
@@ -165,7 +165,7 @@ export default function ActionCard({
       )}
 
       {a.needsTypeConfirmation && (
-        <p className="text-[11px] font-bold text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-2.5 py-1.5">
+        <p className="chat-notice-gold text-[11px] font-bold rounded-xl px-3 py-2">
           ⚠️ ده مصروف ولا دخل؟ اختار النوع والتصنيف قبل الحفظ.
         </p>
       )}
@@ -173,7 +173,7 @@ export default function ActionCard({
       {/* Explicit summary before saving — amount + from/to are always shown,
           including default-resolved transfers («حوّل 500» → كاش ← بنك). */}
       {a.confirmationMessage && (
-        <p className="text-[11px] leading-relaxed text-slate-300 whitespace-pre-wrap bg-slate-900/60 border border-slate-800 rounded-lg px-2.5 py-2">
+        <p className="text-[11px] leading-relaxed text-[var(--sahby-ink-soft)] whitespace-pre-wrap bg-[var(--sahby-surface-2)] border border-[var(--sahby-line)] rounded-xl px-3 py-2">
           {a.confirmationMessage}
         </p>
       )}
@@ -182,7 +182,7 @@ export default function ActionCard({
         <button
           onClick={onConfirm}
           disabled={confirming}
-          className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-md shadow-emerald-600/20 transition-all disabled:opacity-50 min-h-[44px]"
+          className="chat-confirm-btn flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-2xl font-bold text-sm disabled:opacity-50 min-h-[48px]"
         >
           {confirming ? (
             <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -200,7 +200,7 @@ export default function ActionCard({
         <button
           onClick={onCancel}
           disabled={confirming}
-          className="flex items-center justify-center gap-1 py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs border border-slate-700 transition-colors min-h-[44px]"
+          className="flex items-center justify-center gap-1 py-2 px-4 rounded-2xl bg-[var(--sahby-surface-2)] hover:border-[var(--sahby-gold)] text-[var(--sahby-ink-soft)] font-bold text-sm border border-[var(--sahby-line)] transition-colors min-h-[48px]"
         >
           <XCircle className="w-3.5 h-3.5" />
           <span>إلغاء</span>
