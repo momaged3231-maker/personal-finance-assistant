@@ -20,22 +20,25 @@ function firstOfNextMonth(dateStr: string): string {
   return m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, "0")}-01`;
 }
 
-// Sum of known financial commitments (recurring bills due this month + unpaid debts you owe)
-export async function getObligationsOverview(userId: number): Promise<ObligationsOverview> {
-  userId = requireTenantUserId(userId);
-  const accounts = await getAccounts(userId);
+// Pure computation over already-fetched rows (PR-37): lets the parallel
+// context loader derive obligations from the SAME accounts/debts/bills
+// snapshot it shows in the prompt — no duplicate reads, no divergence.
+export function computeObligationsOverview(input: {
+  accounts: Array<{ balance: number }>;
+  debts: Array<Record<string, unknown>>;
+  bills: Array<{ name: string; amount: number; next_due_date: string }>;
+  today?: string;
+}): ObligationsOverview {
+  const { accounts, debts, bills } = input;
   const totalBalance = accounts.reduce((sum, a) => sum + a.balance, 0);
 
-  const today = getTodayDateString();
+  const today = input.today || getTodayDateString();
   const monthStart = firstOfMonth(today);
   const nextMonthStart = firstOfNextMonth(today);
 
-  const bills = await getActiveRecurringBills(userId);
   const billsUpcoming = bills
     .filter((b) => b.next_due_date >= monthStart && b.next_due_date < nextMonthStart)
     .map((b) => ({ name: b.name, amount: b.amount, due: b.next_due_date }));
-
-  const debts = await getDebts(userId);
   const debtsPending = (debts as Array<Record<string, unknown>>)
     .filter((d) => d.type === "i_owe" && d.status === "pending")
     .map((d) => {
@@ -59,6 +62,21 @@ export async function getObligationsOverview(userId: number): Promise<Obligation
     billsUpcoming,
     debtsPending,
   };
+}
+
+// Sum of known financial commitments (recurring bills due this month + unpaid debts you owe)
+export async function getObligationsOverview(userId: number): Promise<ObligationsOverview> {
+  userId = requireTenantUserId(userId);
+  const [accounts, bills, debts] = await Promise.all([
+    getAccounts(userId),
+    getActiveRecurringBills(userId),
+    getDebts(userId),
+  ]);
+  return computeObligationsOverview({
+    accounts,
+    debts: debts as Array<Record<string, unknown>>,
+    bills,
+  });
 }
 
 // ------------------------------------------------------------------

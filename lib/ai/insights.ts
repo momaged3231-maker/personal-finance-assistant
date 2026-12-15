@@ -40,11 +40,17 @@ export async function getBudgetAlertsText(userId: number): Promise<{ text: strin
 // ------------------------------------------------------------------
 // FEATURE: Spending pace forecast ("وتيرة الصرف")
 // ------------------------------------------------------------------
-export async function getSpendingPaceInfo(userId: number): Promise<string> {
+export async function getSpendingPaceInfo(
+  userId: number,
+  prefetched?: {
+    month?: Awaited<ReturnType<typeof getMonthlySummary>>;
+    obligations?: Awaited<ReturnType<typeof getObligationsOverview>>;
+  }
+): Promise<string> {
   userId = requireTenantUserId(userId);
   const { day, total } = daysInCurrentMonth();
-  const month = await getMonthlySummary(undefined, userId);
-  const ov = await getObligationsOverview(userId);
+  const month = prefetched?.month ?? (await getMonthlySummary(undefined, userId));
+  const ov = prefetched?.obligations ?? (await getObligationsOverview(userId));
   const avg = day > 0 ? month.expense / day : 0;
   const remaining = total - day;
   const projected = Math.round(month.expense + avg * remaining * 100) / 100;

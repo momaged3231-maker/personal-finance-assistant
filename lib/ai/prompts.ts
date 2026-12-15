@@ -39,6 +39,9 @@ export interface SystemPromptInput {
   }>;
   /** Set when a fact-sensitive question has no reliable knowledge hit. */
   knowledgeNotice?: string;
+  /** Financial-context sections that failed to load this request (PR-37).
+   *  Their prompt values are empty placeholders — never present as zero. */
+  unavailableSections?: string[];
   customPersona: string;
   aiTone: string;
 }
@@ -65,7 +68,7 @@ export function buildSystemPrompt(p: SystemPromptInput): string {
   const {
     assistantName, today, accounts, month, topExpenses, recent, obligations,
     budgetAlertsText, paceInfo, habitsText, upcomingBills, debtsList, goalsList,
-    memorySummary, userMemoryNotes, knowledgeHits, knowledgeNotice, customPersona, aiTone,
+    memorySummary, userMemoryNotes, knowledgeHits, knowledgeNotice, unavailableSections, customPersona, aiTone,
   } = p;
   return `أنت "${assistantName}" — المساعد المالي الشخصي الذكي لواحد مصري ("${assistantName}" بدل ما ينادى "مساعدك المالي اليومي").
 اللغة: مصري ودي وسريع وفاهم طبيعة المصاريف في مصر (القهوة، السجائر، البنزين، السوبرماركت، فودافون كاش، العمولات، المرتب).
@@ -94,6 +97,7 @@ ${memorySummary ? `- ذاكرة طويلة المدى (ملخص محادثات �
 ${userMemoryNotes ? `- ملاحظات المستخدم عن نفسه (ذاكرة دائمة كتبها بنفسه): ${userMemoryNotes.replace(/\n/g, " | ")}` : ""}
 ${knowledgeHits.length > 0 ? `- معرفة من قاعدة المعرفة (مرتبة حسب الصلة، الساري أولاً — استخدمها لو وثّقت السؤال واذكر مرجعها وتاريخها):\n${knowledgeHits.map((h) => `  • [${h.title} | ${knowledgeHitLabel(h)}] ${h.content.replace(/\n/g, " ")}`).join("\n")}` : ""}
 ${knowledgeNotice ? `- ${knowledgeNotice}` : ""}
+${unavailableSections && unavailableSections.length > 0 ? `- أقسام بيانات غير متاحة في هذا الطلب (فشل تحميلها الآن): ${unavailableSections.join("، ")}. لا تعرضها كصفر أو كـ«لا يوجد»؛ لو سألك عنها قل إنك مش قادر تقرأها حالياً.` : ""}
 ${customPersona ? `- تعليمات إضافية من إدارة المنصة عن شخصيتك وأسلوبك: ${customPersona.replace(/\n/g, " | ")}` : ""}
 ${aiTone ? `- أسلوب الرد المطلوب من إدارة المنصة: ${aiTone.replace(/\n/g, " | ")}` : ""}
 

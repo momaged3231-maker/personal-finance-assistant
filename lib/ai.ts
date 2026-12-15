@@ -1,13 +1,3 @@
-import {
-  getAccounts,
-  getDailySummary,
-  getMonthlySummary,
-  getDebts,
-  getSavingsGoals,
-  getExpenseCategoriesBreakdown,
-  getRecentTransactions,
-} from "./finance";
-import { getUpcomingBills } from "./bills";
 import { requireTenantUserId } from "./user-session";
 import {
   searchKnowledgeDetailed,
@@ -17,17 +7,13 @@ import {
 import type { AssistantResponse } from "./types";
 import { handleLocalEgyptianQuery } from "./ai/local-parser";
 import {
-  getConversationHistory,
-  getLatestMemorySummary,
-  getUserMemoryNotes,
   mapHistoryToMessages,
   maybeSummarizeMemory,
   saveAiMessage,
 } from "./ai/memory";
-import { getObligationsOverview } from "./ai/obligations";
 import { chatWithFallback, getAiProviderConfig } from "./ai/providers";
 import { loadPersonaSettings } from "./ai/persona";
-import { getBudgetAlertsText, getHabitsText, getSpendingPaceInfo } from "./ai/insights";
+import { loadFinancialContext } from "./ai/context";
 import { parseActionReply } from "./ai/actions";
 import { buildSystemPrompt } from "./ai/prompts";
 
@@ -53,6 +39,7 @@ export {
   updateHabitsWithAction,
 } from "./ai/insights";
 export { parseActionReply, splitAssistantRequests, notificationToAction } from "./ai/actions";
+export { loadFinancialContext, type FinancialContext, type FinancialContextDeps } from "./ai/context";
 export { analyzeReceiptImage } from "./ai/scan";
 export { handleLocalEgyptianQuery } from "./ai/local-parser";
 
@@ -120,44 +107,58 @@ export async function processAssistantMessage(userPrompt: string, userId: number
       text: `${localResult.text}${knowledgeBlock}${knowledgeNotice ? `\n\n⚠️ ${knowledgeNotice.userNotice}` : ""}`,
     };
   } else {
+    let outcome = "llm";
     try {
+      // Financial context (PR-37): all independent tenant reads launched
+      // together via loadFinancialContext (lib/ai/context.ts) — same rows
+      // as the old sequential assembly, one tight snapshot. Persona loads
+      // concurrently (independent system_settings read).
       const tContext = Date.now();
-      const accounts = await getAccounts(userId);
-      const today = await getDailySummary(undefined, userId);
-      const month = await getMonthlySummary(undefined, userId);
-      const topExpenses = await getExpenseCategoriesBreakdown(undefined, userId);
-      const recent = await getRecentTransactions(5, userId);
-      const obligations = await getObligationsOverview(userId);
-      const budgetAlerts = await getBudgetAlertsText(userId);
-      const paceInfo = await getSpendingPaceInfo(userId);
-      const habitsText = await getHabitsText(userId);
-      const upcomingBills = await getUpcomingBills(userId, 30);
-      const debtsList = await getDebts(userId);
-      const goalsList = await getSavingsGoals(userId);
-      // Load previous conversation turns for memory (wider window for big memory)
-      const history = await getConversationHistory(userId, 50);
-      // Long-term memory: rolling summary + the user's own notes
-      const memorySummary = await getLatestMemorySummary(userId);
-      const userMemoryNotes = await getUserMemoryNotes(userId);
+      const tPersona = Date.now();
+      let personaMs = 0;
+      const personaPromise = loadPersonaSettings().then((p) => {
+        personaMs = Date.now() - tPersona;
+        return p;
+      });
+      personaPromise.catch(() => {}); // critical branch may never await it
+      const ctx = await loadFinancialContext(userId, requestId);
       timings.contextMs = Date.now() - tContext;
 
-      // Persona: platform `system_settings` ONLY (PR-36) — no legacy
-      // first-admin fallback. Read failures are logged inside the loader
-      // and degrade to explicit defaults; see lib/ai/persona.ts.
-      const tPersona = Date.now();
-      const { assistantName, customPersona, aiTone } = await loadPersonaSettings();
-      timings.personaMs = Date.now() - tPersona;
+      if (ctx.criticalFailure) {
+        // Balances/summaries could not be read: NEVER quote a stale or
+        // zeroed value as current. Say so plainly and skip the model.
+        outcome = "context-unavailable";
+        const what =
+          ctx.criticalFailure === "accounts"
+            ? "أرصدتك الحالية"
+            : ctx.criticalFailure === "today"
+              ? "ملخص اليوم"
+              : "ملخص الشهر";
+        result = {
+          text:
+            `مقدرتش أقرأ ${what} من قاعدة البيانات دلوقتي، فمش هعرض عليك أي رقم باعتباره الحالي. ` +
+            `جرّب تاني بعد لحظة — بياناتك مسجلة ومحفوظة زي ما هي.` +
+            `${knowledgeBlock}${knowledgeNotice ? `\n\n⚠️ ${knowledgeNotice.userNotice}` : ""}`,
+        };
+      } else {
+      const { assistantName, customPersona, aiTone } = await personaPromise;
+      timings.personaMs = personaMs;
 
       const systemPrompt = buildSystemPrompt({
-        assistantName, today, accounts, month, topExpenses, recent, obligations,
-        budgetAlertsText: budgetAlerts.text, paceInfo, habitsText, upcomingBills,
-        debtsList, goalsList, memorySummary, userMemoryNotes, knowledgeHits,
+        assistantName,
+        today: ctx.today, accounts: ctx.accounts, month: ctx.month,
+        topExpenses: ctx.topExpenses, recent: ctx.recent, obligations: ctx.obligations,
+        budgetAlertsText: ctx.budgetAlertsText, paceInfo: ctx.paceInfo, habitsText: ctx.habitsText,
+        upcomingBills: ctx.upcomingBills,
+        debtsList: ctx.debtsList, goalsList: ctx.goalsList,
+        memorySummary: ctx.memorySummary, userMemoryNotes: ctx.userMemoryNotes, knowledgeHits,
         knowledgeNotice: knowledgeNotice?.promptNotice,
+        unavailableSections: ctx.unavailableSections,
         customPersona, aiTone,
       });
       const chatMessages = [
         { role: "system" as const, content: systemPrompt },
-        ...mapHistoryToMessages(history),
+        ...mapHistoryToMessages(ctx.history),
         { role: "user" as const, content: userPrompt },
       ];
 
@@ -173,7 +174,7 @@ export async function processAssistantMessage(userPrompt: string, userId: number
       timings.modelMs = Date.now() - tModel;
 
       // Check for ACTION_JSON (parses both old & new action types)
-      result = parseActionReply(content, accounts);
+      result = parseActionReply(content, ctx.accounts);
 
       // Transparency: note when a fallback provider served the request.
       if (usedProvider !== config.provider && result.text) {
@@ -181,6 +182,7 @@ export async function processAssistantMessage(userPrompt: string, userId: number
           ...result,
           text: `${result.text}\n\n🔄 رد عليك عبر ${usedProvider} (${usedModel}) بعد ما المزود الأساسي (${config.provider}) ما قدرش يخدم.`,
         };
+      }
       }
     } catch (error) {
       console.error("All AI providers failed, falling back to local Egyptian parser", error);
@@ -195,7 +197,7 @@ export async function processAssistantMessage(userPrompt: string, userId: number
       };
     }
     timings.ragOk = rag.ok ? 1 : 0;
-    logTimings(config.apiKey ? "llm" : "no-key-knowledge");
+    logTimings(config.apiKey ? outcome : "no-key-knowledge");
   }
 
   // Persist the assistant reply so memory keeps the full conversation
