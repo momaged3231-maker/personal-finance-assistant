@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { X, Check, Edit3 } from "lucide-react";
 import { Transaction, Account, piastresToEgp, getTodayDateString } from "@/lib/types";
 
@@ -34,26 +34,21 @@ export default function EditTransactionModal({
   accounts,
   onSuccess,
 }: EditTransactionModalProps) {
-  const [amount, setAmount] = useState("");
-  const [description, setDescription] = useState("");
-  const [category, setCategory] = useState("أخرى");
-  const [accountId, setAccountId] = useState<number>(1);
-  const [toAccountId, setToAccountId] = useState<number | undefined>(undefined);
-  const [date, setDate] = useState("");
+  // Lazy-initialized from the transaction prop; parents mount this modal
+  // with key={transaction.id} so editing a different row remounts cleanly
+  // (no syncing effect needed).
+  const [amount, setAmount] = useState(() =>
+    transaction ? piastresToEgp(transaction.amount).toString() : ""
+  );
+  const [description, setDescription] = useState(() => transaction?.description || "");
+  const [category, setCategory] = useState(() => transaction?.category || "أخرى");
+  const [accountId, setAccountId] = useState<number>(() => transaction?.account_id ?? 1);
+  const [toAccountId, setToAccountId] = useState<number | undefined>(() =>
+    transaction?.to_account_id || undefined
+  );
+  const [date, setDate] = useState(() => transaction?.date || getTodayDateString());
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-
-  useEffect(() => {
-    if (transaction) {
-      setAmount(piastresToEgp(transaction.amount).toString());
-      setDescription(transaction.description || "");
-      setCategory(transaction.category || "أخرى");
-      setAccountId(transaction.account_id);
-      setToAccountId(transaction.to_account_id || undefined);
-      setDate(transaction.date || getTodayDateString());
-      setError("");
-    }
-  }, [transaction]);
 
   if (!isOpen || !transaction) return null;
 

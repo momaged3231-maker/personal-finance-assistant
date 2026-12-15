@@ -46,6 +46,9 @@ export default function Navbar() {
 
   // Theme init (inline script in layout already applied the dataset value).
   useEffect(() => {
+    // One-time sync from the pre-paint script's dataset value (no cascade:
+    // this runs once on mount and never re-renders in a loop).
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setIsDark(document.documentElement.dataset.theme === "dark");
   }, []);
 
@@ -77,13 +80,14 @@ export default function Navbar() {
   }, []);
 
   useEffect(() => {
+    // setSession runs only after the fetch resolves — no cascading render.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchSession();
   }, [fetchSession, pathname]);
 
   // Landing scroll-spy for guest nav anchors.
   useEffect(() => {
     if (!isGuestLanding) {
-      setActiveSection("");
       return;
     }
     const ids = LANDING_LINKS.map((link) => link.href.slice(1));

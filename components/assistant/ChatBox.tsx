@@ -58,20 +58,13 @@ export default function ChatBox() {
     useAssistantVoice({ onTranscript: (t) => setInput(t) });
 
   const loadingPhrases = ["بجهز ردك...", "بقرأ حساباتك...", "بفكر في إجابة..."];
-  const [loadingPhrase, setLoadingPhrase] = useState(loadingPhrases[0]);
   const [loadingTick, setLoadingTick] = useState(0);
   useEffect(() => {
-    if (!loading) {
-      setLoadingPhrase(loadingPhrases[0]);
-      setLoadingTick(0);
-      return;
-    }
+    if (!loading) return;
     const t = setInterval(() => setLoadingTick((c) => c + 1), 650);
     return () => clearInterval(t);
   }, [loading]);
-  useEffect(() => {
-    setLoadingPhrase(loadingPhrases[loadingTick % loadingPhrases.length]);
-  }, [loadingTick]);
+  const loadingPhrase = loadingPhrases[loadingTick % loadingPhrases.length];
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Scan a receipt / invoice photo with AI vision

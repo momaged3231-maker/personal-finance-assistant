@@ -31,20 +31,16 @@ interface DayData {
 
 export default function DayPage() {
   const [selectedDate, setSelectedDate] = useState(getTodayDateString);
-  const [data, setData] = useState<DayData | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<DayData | null>(() =>
+    getCached<DayData>(`day:${getTodayDateString()}`, 60_000)
+  );
+  const [loading, setLoading] = useState(() => !getCached<DayData>(`day:${getTodayDateString()}`, 60_000));
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
 
   const fetchDayData = useCallback(async (date: string) => {
-    // Instant paint from cache on revisit; spinner only on first load.
+    // Cache paint for the initial date happens in the useState initializers;
+    // date switches revalidate in the background (previous day stays visible).
     const cacheKey = `day:${date}`;
-    const cached = getCached<DayData>(cacheKey, 60_000);
-    if (cached) {
-      setData(cached);
-      setLoading(false);
-    } else {
-      setLoading(true);
-    }
     try {
       const res = await fetch(`/api/finance?view=day&date=${date}`, {
         cache: "no-store",
@@ -62,6 +58,8 @@ export default function DayPage() {
   }, []);
 
   useEffect(() => {
+    // fetchDayData only setStates after the fetch resolves.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchDayData(selectedDate);
   }, [selectedDate, fetchDayData]);
 
@@ -292,6 +290,7 @@ export default function DayPage() {
 
           {/* Edit Modal */}
           <EditTransactionModal
+            key={editingTransaction?.id ?? "none"}
             isOpen={Boolean(editingTransaction)}
             onClose={() => setEditingTransaction(null)}
             transaction={editingTransaction}

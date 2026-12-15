@@ -28,8 +28,12 @@ function goalStartLabel(createdAt: string): string {
 }
 
 export default function GoalsPage() {
-  const [goals, setGoals] = useState<SavingsGoalItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [goals, setGoals] = useState<SavingsGoalItem[]>(
+    () => getCached<{ goals?: SavingsGoalItem[] }>("goals-view", 60_000)?.goals || []
+  );
+  const [loading, setLoading] = useState(
+    () => !getCached<{ goals?: SavingsGoalItem[] }>("goals-view", 60_000)?.goals
+  );
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isDepositModalOpen, setIsDepositModalOpen] = useState(false);
   const [selectedGoal, setSelectedGoal] = useState<SavingsGoalItem | null>(null);
@@ -42,13 +46,6 @@ export default function GoalsPage() {
   const [formDate, setFormDate] = useState("");
 
   const fetchGoals = async () => {
-    const cached = getCached<{ goals?: SavingsGoalItem[] }>("goals-view", 60_000);
-    if (cached?.goals) {
-      setGoals(cached.goals);
-      setLoading(false);
-    } else {
-      setLoading(true);
-    }
     try {
       const res = await fetch("/api/finance?view=goals");
       const data = await res.json();
@@ -64,6 +61,8 @@ export default function GoalsPage() {
   };
 
   useEffect(() => {
+    // fetchGoals only setStates after the fetch resolves.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchGoals();
   }, []);
 
@@ -207,7 +206,7 @@ export default function GoalsPage() {
             <Target className="w-12 h-12 text-slate-600 mx-auto mb-3" />
             <h3 className="text-base font-bold text-slate-300">لم تضف أهداف توفير بعد</h3>
             <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-              ابدأ الآن بإنشاء هدفك الأول، مثل "صندوق الطوارئ" أو "دفعة مقدم سيارة" لتتبع مدخراتك بذكاء
+              ابدأ الآن بإنشاء هدفك الأول، مثل &quot;صندوق الطوارئ&quot; أو &quot;دفعة مقدم سيارة&quot; لتتبع مدخراتك بذكاء
             </p>
           </div>
         ) : (

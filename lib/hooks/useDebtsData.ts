@@ -15,10 +15,26 @@ interface DebtsPayload {
 }
 
 export function useDebtsData() {
-  const [debts, setDebts] = useState<DebtItem[]>([]);
-  const [gamMeta, setGamMeta] = useState<Record<number, GamEyaMeta>>({});
-  const [gamSchedules, setGamSchedules] = useState<Record<number, GamEyaInstallment[]>>({});
-  const [loading, setLoading] = useState(true);
+  // Instant paint: initialize from the client cache (revalidation in
+  // fetchDebts refreshes a moment later — no synchronous setState here).
+  const [debts, setDebts] = useState<DebtItem[]>(
+    () => getCached<DebtsPayload>("debts-view", 60_000)?.debts || []
+  );
+  const [gamMeta, setGamMeta] = useState<Record<number, GamEyaMeta>>(() => {
+    const src = getCached<DebtsPayload>("debts-view", 60_000)?.gamEyaMeta;
+    if (!src) return {};
+    const map: Record<number, GamEyaMeta> = {};
+    for (const [id, meta] of Object.entries(src)) map[Number(id)] = meta;
+    return map;
+  });
+  const [gamSchedules, setGamSchedules] = useState<Record<number, GamEyaInstallment[]>>(() => {
+    const src = getCached<DebtsPayload>("debts-view", 60_000)?.gamEyaSchedules;
+    if (!src) return {};
+    const map: Record<number, GamEyaInstallment[]> = {};
+    for (const [id, sched] of Object.entries(src)) map[Number(id)] = sched;
+    return map;
+  });
+  const [loading, setLoading] = useState(() => !getCached<DebtsPayload>("debts-view", 60_000));
 
   const fetchDebts = useCallback(async () => {
     const applyPayload = (data: DebtsPayload) => {
@@ -38,14 +54,6 @@ export function useDebtsData() {
         setGamSchedules(map);
       }
     };
-    // Instant paint from cache on revisit; revalidate in background.
-    const cached = getCached<DebtsPayload>("debts-view", 60_000);
-    if (cached) {
-      applyPayload(cached);
-      setLoading(false);
-    } else {
-      setLoading(true);
-    }
     try {
       const res = await fetch("/api/finance?view=debts");
       const data = await res.json();

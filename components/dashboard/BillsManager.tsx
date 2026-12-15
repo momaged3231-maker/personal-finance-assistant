@@ -88,8 +88,6 @@ export function BillsManager() {
       setBills(cached.bills || []);
       setAccounts(cached.accounts || []);
       setLoading(false);
-    } else {
-      setLoading(true);
     }
     try {
       const [billsRes, accountsRes] = await Promise.all([
@@ -120,8 +118,6 @@ export function BillsManager() {
         setBills(cached.bills || []);
         setAccounts(cached.accounts || []);
         setLoading(false);
-      } else if (mounted) {
-        setLoading(true);
       }
       try {
         const [billsRes, accountsRes] = await Promise.all([

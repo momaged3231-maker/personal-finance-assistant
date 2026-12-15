@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, Suspense } from "react";
+import { useState, Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
@@ -37,13 +37,6 @@ function SignupForm() {
   );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    const qPlan = searchParams.get("plan");
-    if (qPlan && ["free", "monthly", "semi-annual", "annual"].includes(qPlan)) {
-      setPlan(qPlan as any);
-    }
-  }, [searchParams]);
 
   async function handleRegister(e: React.FormEvent) {
     e.preventDefault();

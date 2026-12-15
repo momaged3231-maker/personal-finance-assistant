@@ -142,7 +142,7 @@ async function cacheGet(url: string) {
   return withStore<{ url: string; body: string; status: number; ts: number } | undefined>(
     "apiCache",
     "readonly",
-    (s) => s.get(url) as IDBRequest<any>
+    (s) => s.get(url) as IDBRequest<{ url: string; body: string; status: number; ts: number } | undefined>
   ).catch(() => undefined);
 }
 
@@ -170,7 +170,7 @@ export async function flushSyncQueue(): Promise<void> {
   const all = await withStore<OfflineQueueEntry[]>(
     "syncQueue",
     "readonly",
-    (s) => s.getAll() as IDBRequest<any>
+    (s) => s.getAll() as IDBRequest<OfflineQueueEntry[]>
   ).catch(() => []);
   if (!all.length) return;
 
@@ -220,7 +220,7 @@ export function installOfflineLayer(): void {
   const nativeFetch = window.fetch.bind(window);
 
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-    let url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     const method = (init?.method || (typeof input !== "string" && input instanceof Request && input.method) || "GET").toUpperCase();
     const full = url.startsWith("/") ? window.location.origin + url : url;
     const path = new URL(full, window.location.origin).pathname;
