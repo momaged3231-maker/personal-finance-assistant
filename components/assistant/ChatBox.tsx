@@ -204,11 +204,16 @@ export default function ChatBox() {
       // Normalize to a plain actions array: some cached API responses /
       // service-worker payloads may nest or omit fields — render must never
       // depend on the optional chaining shape of the network payload.
-      const incomingActions: ParsedAction[] = Array.isArray(data.actions) && data.actions.length > 0
+      const rawActions: ParsedAction[] = Array.isArray(data.actions) && data.actions.length > 0
         ? data.actions
         : data.action
           ? [data.action]
           : [];
+      // Idempotency: stable per-card key so a retry/reconnect never
+      // double-saves (server dedupes on this key).
+      const incomingActions: ParsedAction[] = rawActions.map((a, i) =>
+        a.idempotencyKey ? a : { ...a, idempotencyKey: `${botMsgId}:${i}` }
+      );
       const botMessage: Message = {
         id: botMsgId,
         role: "assistant",

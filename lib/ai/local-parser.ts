@@ -9,6 +9,7 @@ import { handleManageIntents } from "./intents/manage";
 import { handleDebtIntents } from "./intents/debts";
 import { handlePlanningIntents } from "./intents/planning";
 import { handleQueryIntents } from "./intents/queries";
+import { executePlannedRequests } from "./intents/planner";
 import type { LocalParserContext } from "./intents/shared";
 
 // Local Egyptian Arabic Parser & Financial Query Engine — orchestrator.
@@ -27,22 +28,33 @@ export async function handleLocalEgyptianQuery(
   if (_depth === 0) {
     const segments = splitAssistantRequests(userPrompt);
     if (segments.length > 1) {
-      const results = await Promise.all(
-        segments.map((seg) => handleLocalEgyptianQuery(seg, userId, 1))
+      // Request Planner: sequential, failure-isolated. One bad segment
+      // never loses or re-executes the successful ones.
+      const planned = await executePlannedRequests(segments, (seg) =>
+        handleLocalEgyptianQuery(seg, userId, 1)
       );
-      const actions = results.flatMap((r) =>
-        r.actions || (r.action ? [r.action] : [])
-      );
+      const actions = planned.flatMap((p) => p.actions);
+      const requestResults = planned.map((p) => ({
+        segment: p.segment,
+        status: p.status,
+        text: p.text,
+      }));
       if (actions.length > 0) {
         return {
-          text: results.map((r, i) => `${i + 1}) ${r.text}`).join("\n\n"),
+          text: planned
+            .map((p, i) => `${i + 1}) ${p.status === "failed" ? `تعذر تنفيذ الطلب ده (${p.error || "خطأ غير متوقع"})` : p.text}`)
+            .join("\n\n"),
           actions,
+          requestResults,
         };
       }
-      if (results.every((r) => r.unhandledByLocal)) {
-        return { text: userPrompt, unhandledByLocal: true };
+      if (planned.every((p) => p.status === "unhandled")) {
+        return { text: userPrompt, unhandledByLocal: true, requestResults };
       }
-      return { text: results.map((r) => r.text).filter(Boolean).join("\n\n") };
+      return {
+        text: planned.map((p) => p.text).filter(Boolean).join("\n\n"),
+        requestResults,
+      };
     }
   }
 

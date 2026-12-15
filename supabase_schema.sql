@@ -115,8 +115,12 @@ CREATE TABLE IF NOT EXISTS public.transactions (
   to_account_id BIGINT REFERENCES public.accounts(id) ON DELETE RESTRICT,
   date DATE NOT NULL DEFAULT CURRENT_DATE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
+  idempotency_key TEXT,
   CONSTRAINT transactions_amount_positive CHECK (amount > 0)
 );
+-- Idempotency: one saved transaction per client-generated confirm key.
+CREATE UNIQUE INDEX IF NOT EXISTS transactions_idempotency_key_uidx
+  ON public.transactions(idempotency_key) WHERE idempotency_key IS NOT NULL;
 
 -- 6. User Settings Table (إعدادات المستخدم الخاصة: الراتب، رمز العملة، تفضيلات المساعد)
 CREATE TABLE IF NOT EXISTS public.settings (
@@ -176,7 +180,7 @@ CREATE TABLE IF NOT EXISTS public.recurring_bills (
   amount BIGINT NOT NULL,                -- المبلغ بالقرش
   category TEXT NOT NULL DEFAULT 'فواتير والتزامات',
   account_id BIGINT REFERENCES public.accounts(id) ON DELETE SET NULL, -- الحساب اللي يتدفع منه
-  frequency TEXT NOT NULL DEFAULT 'monthly' CHECK (frequency IN ('weekly', 'monthly', 'quarterly', 'yearly')),
+  frequency TEXT NOT NULL DEFAULT 'monthly' CHECK (frequency IN ('daily', 'weekly', 'monthly', 'quarterly', 'yearly')),
   day_of_month SMALLINT NOT NULL DEFAULT 1,  -- يوم الاستحقاق (1-28, أو 31 = آخر الشهر)
   next_due_date DATE NOT NULL,           -- أول استحقاق قادم
   end_date DATE,                         -- تاريخ انتهاء (اختياري)

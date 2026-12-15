@@ -248,6 +248,24 @@ async function fetchTransactionById(client: SupabaseClient, id: number, userId: 
   return attachAccountNames([data as Transaction], accountsMap)[0];
 }
 
+/** Idempotency lookup: a retried confirm must never double-save. */
+export async function findTransactionByIdempotencyKey(
+  userId: number,
+  idempotencyKey: string
+): Promise<Transaction | null> {
+  userId = requireTenantUserId(userId);
+  const client = requireSupabase();
+  const { data, error } = await client
+    .from("transactions")
+    .select("*")
+    .eq("user_id", userId)
+    .eq("idempotency_key", idempotencyKey)
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) return null;
+  return (await fetchTransactionById(client, Number((data as Transaction).id), userId)) || null;
+}
+
 // Record an expense
 export async function createExpense(data: {
   amount: number; // in piastres
@@ -256,6 +274,7 @@ export async function createExpense(data: {
   accountId: number;
   date?: string;
   userId: number;
+  idempotencyKey?: string;
 }): Promise<Transaction> {
   assertPiastres(data.amount);
   const userId = requireTenantUserId(data.userId);
@@ -276,6 +295,7 @@ export async function createExpense(data: {
       to_account_id: null,
       date,
       created_at: now,
+      ...(data.idempotencyKey ? { idempotency_key: data.idempotencyKey } : {}),
     })
     .select()
     .single();
@@ -295,6 +315,7 @@ export async function createIncome(data: {
   accountId: number;
   date?: string;
   userId: number;
+  idempotencyKey?: string;
 }): Promise<Transaction> {
   assertPiastres(data.amount);
   const userId = requireTenantUserId(data.userId);
@@ -316,6 +337,7 @@ export async function createIncome(data: {
       to_account_id: null,
       date,
       created_at: now,
+      ...(data.idempotencyKey ? { idempotency_key: data.idempotencyKey } : {}),
     })
     .select()
     .single();
@@ -335,6 +357,7 @@ export async function createTransfer(data: {
   toAccountId: number;
   date?: string;
   userId: number;
+  idempotencyKey?: string;
 }): Promise<Transaction> {
   assertPiastres(data.amount);
   if (data.fromAccountId === data.toAccountId) {
@@ -359,6 +382,7 @@ export async function createTransfer(data: {
       to_account_id: data.toAccountId,
       date,
       created_at: now,
+      ...(data.idempotencyKey ? { idempotency_key: data.idempotencyKey } : {}),
     })
     .select()
     .single();

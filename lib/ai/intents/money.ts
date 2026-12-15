@@ -5,6 +5,7 @@ import { egpToPiastresForAction, notificationToAction } from "../actions";
 
 import { parseArabicNumber } from "../text";
 import type { LocalParserContext } from "./shared";
+import { classifyIntent, resolveTransferAccounts } from "./classify";
 
 export async function handleMoneyIntents(ctx: LocalParserContext): Promise<AssistantResponse | null> {
   const { rawQuery, query, accounts, cashAcc, bankAcc, vfAcc, hasRecurrenceHint } = ctx;
@@ -23,6 +24,17 @@ export async function handleMoneyIntents(ctx: LocalParserContext): Promise<Assis
     }
   }
 
+  // Classifier layer: debt intents belong to the debts handler (money runs
+  // earlier in the chain and must not swallow them as generic expenses).
+  const classification = classifyIntent(rawQuery);
+  if (
+    classification.intent === "debt_create" ||
+    classification.intent === "debt_payment" ||
+    classification.intent === "debt_payment_incoming"
+  ) {
+    return null;
+  }
+
   // 1. Check for Expense Recording Commands:
   // "سجل 75 جنيه سجائر", "صرفت ٢٠ جنيه لبن رايب", "دفعت ٥٠ بنزين", "اشتريت ب 30 شاي"
   const isExpenseCommand =
@@ -33,12 +45,12 @@ export async function handleMoneyIntents(ctx: LocalParserContext): Promise<Assis
     !/جامعية|جمعية|جامعيه|جمعيه/i.test(query);
 
   const isIncomeCommand =
-    (/^(دخلت|جالي|قبضت|كسبت|استلمت|دخل|ايراد)($|\s|[0-9])/i.test(query) ||
-      (/(مرتب|شغل|ارباح|دخل)/i.test(query) && /(دخلت|قبضت|جالي)/i.test(query))) &&
+    (/^(دخلت|دخل\s+لي|دخلي|جالي|جاتلي|قبضت|كسبت|استلمت|دخل|ايراد)($|\s|[0-9])/i.test(query) ||
+      (/(مرتب|شغل|ارباح|دخل)/i.test(query) && /(دخلت|قبضت|جالي|دخل\s+لي)/i.test(query))) &&
     !/جامعية|جمعية|جامعيه|جمعيه/i.test(query);
 
   const isTransferCommand =
-    /^(حولت|حول|نقلت|انقل|ابعت|تحويل)($|\s|[0-9])/i.test(query) &&
+    /^(حولت|حول|نقلت|انقل|ابعت|تحويل|حوّش|حوش)($|\s|[0-9])/i.test(query) &&
     !/هدف|ادخار|توفير|دين|ديون/i.test(query);
 
   if (isExpenseCommand && !isIncomeCommand && !isTransferCommand) {
@@ -70,7 +82,7 @@ export async function handleMoneyIntents(ctx: LocalParserContext): Promise<Assis
       const piastres = egpToPiastresForAction(amountNum);
       // Unrecognized item (e.g. "تبس", "شبسي"): the card must ask the user
       // expense-vs-income and let them pick the category before saving.
-      const needsTypeConfirmation = category === "أخرى";
+      const needsTypeConfirmation = category === "أخرى" || classification.ambiguous;
 
       return {
         text: `تمام، جاهز أسجل لك المصروف ده:`,
@@ -132,18 +144,11 @@ export async function handleMoneyIntents(ctx: LocalParserContext): Promise<Assis
   if (isTransferCommand) {
     const amountNum = parseArabicNumber(query);
     if (amountNum && amountNum > 0) {
-      let fromAcc = cashAcc;
-      let toAcc = bankAcc;
-
-      if (/فودافون/i.test(query) && (/كاش/i.test(query) || /من الكاش/i.test(query))) {
-        fromAcc = cashAcc;
-        toAcc = vfAcc;
-      } else if (/من البنك/i.test(query) && /للكاش|كاش/i.test(query)) {
-        fromAcc = bankAcc;
-        toAcc = cashAcc;
-      } else if (/فودافون/i.test(query)) {
-        toAcc = vfAcc;
-      }
+      // Resolver layer: explicit من/إلى wording wins; legacy defaults
+      // (from cash, to bank) apply when unspecified (e.g. «حوّل 500»).
+      const resolved = resolveTransferAccounts(query, { cash: cashAcc, bank: bankAcc, vf: vfAcc });
+      const fromAcc = resolved.from;
+      const toAcc = resolved.to;
 
       const piastres = egpToPiastresForAction(amountNum);
 
