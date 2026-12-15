@@ -292,9 +292,12 @@ export async function processAutoPay(bill: RecurringBill, userId: number): Promi
 /**
  * Get upcoming bills with computed fields (days until due, overdue, etc.)
  */
-export async function getUpcomingBills(userId: number, daysAhead = 30): Promise<UpcomingBill[]> {
-  const bills = await getActiveRecurringBills(userId);
-  const today = new Date();
+export function computeUpcomingBills(
+  bills: RecurringBill[],
+  daysAhead = 30,
+  now: Date = new Date()
+): UpcomingBill[] {
+  const today = new Date(now);
   today.setHours(0, 0, 0, 0);
   const cutoff = new Date(today);
   cutoff.setDate(cutoff.getDate() + daysAhead);
@@ -315,6 +318,11 @@ export async function getUpcomingBills(userId: number, daysAhead = 30): Promise<
       };
     })
     .sort((a, b) => a.days_until_due - b.days_until_due);
+}
+
+export async function getUpcomingBills(userId: number, daysAhead = 30): Promise<UpcomingBill[]> {
+  const bills = await getActiveRecurringBills(userId);
+  return computeUpcomingBills(bills, daysAhead);
 }
 
 /**

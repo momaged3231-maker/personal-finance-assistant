@@ -55,17 +55,22 @@ export async function getAccounts(userId: number): Promise<Account[]> {
   userId = requireTenantUserId(userId);
   const client = requireSupabase();
 
-  const { data: accounts, error: accError } = await client
-    .from("accounts")
-    .select("*")
-    .eq("user_id", userId)
-    .order("id", { ascending: true });
+  // Independent reads launched together (PR-37): identical rows, tighter
+  // snapshot window than fetching accounts then transactions sequentially.
+  const [accRes, txRes] = await Promise.all([
+    client
+      .from("accounts")
+      .select("*")
+      .eq("user_id", userId)
+      .order("id", { ascending: true }),
+    client
+      .from("transactions")
+      .select("account_id, to_account_id, amount, type")
+      .eq("user_id", userId),
+  ]);
+  const { data: accounts, error: accError } = accRes;
   if (accError) throw accError;
-
-  const { data: transactions, error: txError } = await client
-    .from("transactions")
-    .select("account_id, to_account_id, amount, type")
-    .eq("user_id", userId);
+  const { data: transactions, error: txError } = txRes;
   if (txError) throw txError;
 
   const balanceMap = new Map<number, number>();
