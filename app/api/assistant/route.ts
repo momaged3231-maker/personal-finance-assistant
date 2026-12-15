@@ -29,6 +29,7 @@ import {
   updateTransaction,
   getRecentTransactions,
   formatEgp,
+  findTransactionByIdempotencyKey,
 } from "@/lib/finance";
 import { createRecurringBill } from "@/lib/bills";
 
@@ -83,6 +84,19 @@ export async function POST(req: NextRequest) {
     if (confirmAction) {
       const action = confirmAction as ParsedAction;
 
+      // Idempotency: a retried confirm (reconnect/double-click) returns the
+      // already-saved transaction instead of executing twice.
+      if (action.idempotencyKey && ["expense", "income", "transfer"].includes(action.type)) {
+        const existing = await findTransactionByIdempotencyKey(userId, action.idempotencyKey);
+        if (existing) {
+          return NextResponse.json({
+            text: "تم حفظ العملية مسبقاً ✅ (منعاً للتكرار)",
+            executed: true,
+            transaction: existing,
+          });
+        }
+      }
+
       let result: unknown;
       let replyText = "";
       const warnings: string[] = [];
@@ -95,6 +109,7 @@ export async function POST(req: NextRequest) {
             category: action.category,
             accountId: action.accountId,
             userId,
+            idempotencyKey: action.idempotencyKey,
           });
           // Budget warning if this category is near / over its monthly limit
           {
@@ -116,6 +131,7 @@ export async function POST(req: NextRequest) {
             category: action.category,
             accountId: action.accountId,
             userId,
+            idempotencyKey: action.idempotencyKey,
           });
           break;
         case "transfer":
@@ -128,6 +144,7 @@ export async function POST(req: NextRequest) {
             fromAccountId: action.accountId,
             toAccountId: action.toAccountId,
             userId,
+            idempotencyKey: action.idempotencyKey,
           });
           break;
         case "debt_create":
@@ -215,7 +232,7 @@ export async function POST(req: NextRequest) {
               amount: action.amountEgp,
               category: action.category,
               account_id: action.accountId,
-              frequency: action.frequency === "weekly" || action.frequency === "monthly" || action.frequency === "quarterly" || action.frequency === "yearly" ? action.frequency : "monthly",
+              frequency: action.frequency === "daily" || action.frequency === "weekly" || action.frequency === "monthly" || action.frequency === "quarterly" || action.frequency === "yearly" ? action.frequency : "monthly",
               day_of_month: action.dayOfMonth || 1,
               next_due_date: action.dueDate || computeNextDueDate(action.dayOfMonth || 1),
             },

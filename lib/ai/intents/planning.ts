@@ -101,19 +101,20 @@ export async function handlePlanningIntents(ctx: LocalParserContext): Promise<As
 
   // 3(f). فواتير دورية
   const billPattern =
-    /(ضيف|اضيف|حط|احط|اضف|أضف|سجل|انشئ|اسجل|خطط)\s*(فاتورة|اشتراك)|فاتورة\s*(جديدة|دورية|شهرية|سنوية|اسبوعية|دي)|اشتراك\s*شهري|عندي\s*فاتورة/i;
+    /(ضيف|اضيف|حط|احط|اضف|أضف|سجل|انشئ|اسجل|خطط)\s*(فاتورة|اشتراك|ايجار)|فاتورة\s*(جديدة|دورية|شهرية|سنوية|اسبوعية|دي)|اشتراك\s*شهري|عندي\s*فاتورة|ايجار/i;
 
-  if (billPattern.test(query) || (hasRecurrenceHint && /فاتورة|اشتراك/i.test(query))) {
+  if (billPattern.test(query) || (hasRecurrenceHint && /فاتورة|اشتراك|ايجار/i.test(query))) {
     const amountNum = parseArabicNumber(query);
     if (amountNum && amountNum > 0) {
       let billName = "فاتورة دورية";
       const nameMatch = rawQuery.match(/فاتورة\s+([\u0600-\u06FF]{2,})/i) || rawQuery.match(/([\u0600-\u06FF]{2,})\s*فاتورة/i);
       if (nameMatch) billName = nameMatch[1];
-      const freq = /اسبوع/i.test(query) ? ("weekly" as const) : /سنوي|كل\s*سنة/i.test(query) ? ("yearly" as const) : /ربع\s*سنوي/i.test(query) ? ("quarterly" as const) : ("monthly" as const);
+      else if (/ايجار/i.test(query)) billName = "إيجار";
+      const freq = /كل\s*يوم|يومي|يوميا/i.test(query) ? ("daily" as const) : /اسبوع/i.test(query) ? ("weekly" as const) : /سنوي|كل\s*سنة/i.test(query) ? ("yearly" as const) : /ربع\s*سنوي/i.test(query) ? ("quarterly" as const) : ("monthly" as const);
       const dayMatch = query.match(/يوم\s*(\d{1,2})/i);
       const dayOfMonth = dayMatch ? Number(dayMatch[1]) : 1;
       const dueDate = computeNextDueDate(dayOfMonth);
-      const freqLabel = freq === "weekly" ? "أسبوعي" : freq === "yearly" ? "سنوي" : freq === "quarterly" ? "كل 3 شهور" : "شهري";
+      const freqLabel = freq === "daily" ? "يومي" : freq === "weekly" ? "أسبوعي" : freq === "yearly" ? "سنوي" : freq === "quarterly" ? "كل 3 شهور" : "شهري";
       return {
         text: "تمام، هضيف الفاتورة الدورية:",
         action: {

@@ -141,7 +141,7 @@ export function splitAssistantRequests(input: string): string[] {
   const text = input.trim().replace(/[؛;]/g, "،");
   if (!text) return [];
   const parts = text
-    .split(/(?:\s+|^)[،,]?\s*و\s*(?=(?:سجل|سجلي|صرفت|دخلت|جالي|قبضت|اشتريت|دفعت|ضيف|اضيف|حط|اعمل|امسح|احذف|[0-9٠-٩]))/i)
+    .split(/(?:\s+|^)[،,]?\s*و\s*(?=(?:سجل|سجلي|صرفت|دخلت|دخلي|جالي|جاتلي|قبضت|كسبت|اشتريت|دفعت|ضيف|اضيف|حط|اعمل|امسح|احذف|حولت|حول|حوّل|حوّش|نقلت|انقل|ابعت|قولي|قول|وريني|أريني|[0-9٠-٩]))/i)
     .map((p) => p.trim().replace(/[،,؛]+\s*$/, ""))
     .filter(Boolean);
   if (parts.length <= 1) return [text];

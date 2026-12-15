@@ -11,13 +11,14 @@ import { extractDebtPairs, extractPersonName } from "./shared";
 export async function handleDebtIntents(ctx: LocalParserContext): Promise<AssistantResponse | null> {
   const { rawQuery, query, cashAcc, userId } = ctx;
 // 3(d). Debts: إنشاء / سداد / حذف
+  const isIncomingDebtPayment = /(دفعلي|دفع\s+لي|سددلي|سدد\s+لي)/i.test(query) || /من\s+دينه/i.test(query);
   const isDebtPaymentPattern =
-    /(سددت|سدد|بسدد|دفعت|اديت|ودعت|سداد|دفعة|دفعات)/i.test(query) &&
-    /(دين|مستحقات|اللي\s*عليا|قرض)/i.test(query) &&
+    /(سددت|سدد|بسدد|دفعت|دفعلي|دفع\s+لي|سددلي|اديت|ودعت|سداد|دفعة|دفعات)/i.test(query) &&
+    /(دين|مستحقات|اللي\s*عليا|قرض|دينه)/i.test(query) &&
     /[0-9٠-٩]/.test(query);
   const personName = extractPersonName(rawQuery);
   const debtCreatePattern =
-    /(ضيف\s*دين|اضيف\s*دين|سجل\s*(?:لي\s+)?(?:كل\s+)?(?:ال)?(?:دين|ديون)|دين\s+جديد|استلفت|سلفت\s*من|اقترضت|اقرَضتُ|عليا\s+دين|بقيت\s+مديون|سلفني|اقرضني|عندي\s*(?:دين|ديون)|لي\s*(?:دين|ديون)|سجلها|سجله|سجلهم|مديون|استدانت|مطلوب\s*مني)/i;
+    /(ضيف\s*دين|اضيف\s*دين|سجل\s*(?:لي\s+)?(?:كل\s+)?(?:ال)?(?:دين|ديون)|دين\s+جديد|استلفت|سلفت\s*من|اقترضت|اقرَضتُ|عليا\s+دين|عليا\s*\d|عليّ\s*\d|ليا\s+عند\s+[\u0600-\u06FF]+|بقيت\s+مديون|سلفني|اقرضني|عندي\s*(?:دين|ديون)|لي\s*(?:دين|ديون)|سجلها|سجله|سجلهم|مديون|استدانت|مطلوب\s*مني)/i;
   const debtPairs = extractDebtPairs(rawQuery);
 
   if (debtCreatePattern.test(query) || ((/دين|ديون|قرض/i.test(query)) && !isDebtPaymentPattern && !/امسح|احذف|اشيل|الغي/i.test(query))) {
@@ -25,7 +26,7 @@ export async function handleDebtIntents(ctx: LocalParserContext): Promise<Assist
     if (amountNum && amountNum > 0) {
       let debtKind: ParsedAction["debtKind"] = "i_owe";
       if (/جامعية|جمعية|جامعيه|جمعيه/i.test(query)) debtKind = "gam_eya";
-      else if (/مديني|عنده\s+عندي|مستحق\s+لي|دين\s+لي|بستلفني|تسدلي|مداين/i.test(query)) debtKind = "owed_to_me";
+      else if (/مديني|عنده\s+عندي|مستحق\s+لي|دين\s+لي|ليا\s+عند|بستلفني|تسدلي|مداين/i.test(query)) debtKind = "owed_to_me";
 
       let dueDate: string | undefined;
       const dueMatch = query.match(/بعد\s+(\d{1,3})\s*يوم/i);
@@ -84,9 +85,15 @@ export async function handleDebtIntents(ctx: LocalParserContext): Promise<Assist
     const amountNum = parseArabicNumber(query);
     const debts = await getDebts(userId);
     const pending = (debts as Array<Record<string, unknown>>).filter(
-      (d) => d.status === "pending" && d.type === "i_owe"
+      (d) => d.status === "pending" && d.type === (isIncomingDebtPayment ? "owed_to_me" : "i_owe")
     );
-    if (pending.length === 0) return { text: "مفيش ديون مستحقة عليك عشان تسددها ✅" };
+    if (pending.length === 0) {
+      return {
+        text: isIncomingDebtPayment
+          ? "مفيش ديون مستحقة ليك عشان تتسدد ✅"
+          : "مفيش ديون مستحقة عليك عشان تسددها ✅",
+      };
+    }
     let target = pending[0];
     if (personName) {
       const found = pending.find(
@@ -116,10 +123,10 @@ export async function handleDebtIntents(ctx: LocalParserContext): Promise<Assist
         entityId: Number(target.id),
         requiresConfirmation: true,
         confirmationMessage:
-          `سداد دين 💳\n` +
+          `${isIncomingDebtPayment ? "استلام دفعة دين 💳" : "سداد دين 💳"}\n` +
           `📝 ${target.title}\n` +
           `💵 ${amountNum} جنيه (هيتبقى ${formatEgp(Math.max(remaining - egpToPiastresForAction(amountNum), 0))})\n` +
-          `تأكيد السداد؟`,
+          `تأكيد العملية؟`,
       },
     };
   }

@@ -91,6 +91,9 @@ export interface ParsedAction {
   /** Ambiguous wording (e.g. "تبس/شبسي") — the UI asks expense vs income
    *  and lets the customer edit type + category before saving. */
   needsTypeConfirmation?: boolean;
+  /** Client-generated per-card key: confirming twice (retry/reconnect)
+   *  executes exactly once on the server. */
+  idempotencyKey?: string;
   requiresConfirmation: boolean;
   confirmationMessage: string;
 }
@@ -198,6 +201,12 @@ export interface AssistantResponse {
   /** Several independent requests in one message — each has its own action
    *  and is confirmed/saved separately (no silent loss of earlier requests). */
   actions?: ParsedAction[];
+  /** Per-request outcome from the planner (segment, status, text). */
+  requestResults?: Array<{
+    segment: string;
+    status: "action" | "answered" | "unhandled" | "failed";
+    text: string;
+  }>;
   data?: Record<string, unknown>;
   /** True when the local parser didn't recognize the intent (should try the LLM) */
   unhandledByLocal?: boolean;

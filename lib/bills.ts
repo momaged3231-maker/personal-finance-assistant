@@ -15,7 +15,7 @@ export interface RecurringBill {
   amount: number; // piastres
   category: string;
   account_id: number | null;
-  frequency: 'weekly' | 'monthly' | 'quarterly' | 'yearly';
+  frequency: 'daily' | 'weekly' | 'monthly' | 'quarterly' | 'yearly';
   day_of_month: number; // 1-28, 31 = last day of month
   next_due_date: string; // ISO date
   end_date: string | null;
@@ -32,7 +32,7 @@ export interface CreateBillInput {
   amount: number; // EGP from UI
   category?: string;
   account_id?: number | null;
-  frequency?: 'weekly' | 'monthly' | 'quarterly' | 'yearly';
+  frequency?: 'daily' | 'weekly' | 'monthly' | 'quarterly' | 'yearly';
   day_of_month?: number;
   next_due_date: string; // ISO date
   end_date?: string | null;
@@ -206,6 +206,12 @@ export function calculateNextDueDate(currentDue: string, frequency: RecurringBil
   if (!y || !m || !d) throw new Error(`Invalid bill due date: ${currentDue}`);
   const intendedDay = dayOfMonth ?? d;
 
+  if (frequency === 'daily') {
+    const date = new Date(y, m - 1, d);
+    date.setDate(date.getDate() + 1);
+    return formatLocalDate(date);
+  }
+
   if (frequency === 'weekly') {
     const date = new Date(y, m - 1, d);
     date.setDate(date.getDate() + 7);
@@ -373,6 +379,7 @@ export async function processDailyBills(userId: number): Promise<{
  */
 export function formatBillForDisplay(bill: RecurringBill | UpcomingBill): string {
   const freqLabels: Record<RecurringBill['frequency'], string> = {
+    daily: "يومي",
     weekly: "أسبوعي",
     monthly: "شهري",
     quarterly: "كل 3 شهور",
