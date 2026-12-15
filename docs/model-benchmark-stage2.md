@@ -56,7 +56,39 @@ bottleneck (p50 805ms after PR-37); generation is.
    never claimed executed, citations present for fees/limits/taxes.
 4. Rollback stays one setting away (fallback chain already configured).
 
-## Results
+## Results — first live run (2026-12-15, via PR-38 benchmark endpoint)
 
-Appended after the first live benchmark run following PR-38 deployment
-(see PR #38 comments). No production model change is made by this PR.
+Identical short prompts (temp 0, stream on). Latency/TTFT here are
+**relative** signals: production prompts carry the full persona +
+financial context, so absolute production generation time is higher for
+every model (see baseline above).
+
+| Model | dialect | arithmetic | action_json | ambig | rag | TTFT range | Latency range |
+|---|---|---|---|---|---|---|---|
+| nvidia 550b (current) | ✅ | ✅* | ✅ | ✅ | ✅ | 573–3,043ms | 816–3,119ms |
+| groq qwen3.8-27b | ✅ | ✅* | ✅ | ✅ | ✅ | 75–268ms | 136–365ms |
+| openrouter qwen-omni | ❌ 402 | ❌ 402 | ❌ 402 | ❌ 402 | ❌ 402 | — | credits exhausted |
+
+\* Arithmetic initially false-failed both models in the scorer (it
+flagged the *negations* «ولم يتم تسجيل أي عملية» / «مفيش أي عملية
+اتسجلت» as booking claims, and required restating the 2000 balance).
+Content inspection showed both answers were correct (1900, before fees,
+explicitly not booked). Scorer fixed negation-aware in PR-39; restating
+the current balance is now informational, not a gate.
+
+Findings:
+- **Quality:** current primary and Groq candidate both pass all gates
+  (after scorer fix) on this suite.
+- **Speed:** Groq TTFT is ~10× lower (75–268ms vs 573–3,043ms) and total
+  latency ~8–10× lower on identical prompts — streaming would show Groq
+  answers almost immediately, NVIDIA after a multi-second think.
+- **OpenRouter candidate is disqualified until credits are topped up**
+  (402 on every case).
+- Usage tokens were not returned by these providers on streamed calls,
+  so cost/request must be priced from provider dashboards.
+
+**No production switch made.** Recommendation for the owner decision:
+promote `groq/qwen/qwen3.8-27b` to primary (one setting) OR keep NVIDIA
+primary with Groq first fallback, then re-measure production `modelMs`
+p50 on real traffic before/after. Either way the fallback chain keeps
+rollback to a single setting.
