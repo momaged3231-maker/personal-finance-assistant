@@ -31,6 +31,16 @@ import { computeObligationsOverview, type ObligationsOverview } from "./obligati
 // rows (obligations/upcoming-bills/pace), eliminating the old duplicate
 // fetches that could diverge between sections.
 //
+// Snapshot semantics (reviewed in PR-38): these parallel PostgREST reads
+// are separate statements, NOT one REPEATABLE READ transaction — Postgres
+// does not give them a shared snapshot, so a write landing mid-window
+// (~0.1–1s after PR-37, vs a 7.5s sequential sweep before) could still
+// split cross-table sections (e.g. transactions vs debts). What IS
+// guaranteed: every derived section (obligations/upcoming/pace) is
+// computed from the exact rows fetched here, never re-read. A single-RPC
+// transactional snapshot is the follow-up if a real inconsistency is ever
+// observed; none has been (owner review, PR-38).
+//
 // Failure policy:
 // - Critical sections (accounts/today/month): failure marks
 //   criticalFailure; the caller must NOT let the model quote balances or
