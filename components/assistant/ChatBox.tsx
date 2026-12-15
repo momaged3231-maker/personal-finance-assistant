@@ -674,7 +674,7 @@ export default function ChatBox() {
             }}
             placeholder={isListening ? "جاري الاستماع لصوتك..." : "اكتب رسالتك… أو الصق إشعار بنك"}
             aria-label="رسالتك للمساعد"
-            className="flex-1 min-w-0 resize-none bg-transparent outline-none text-[15px] leading-6 text-[var(--sahby-ink)] placeholder:text-[var(--sahby-muted)] px-2 py-2.5 max-h-36"
+            className="flex-1 min-w-0 resize-none bg-transparent outline-none text-[14px] leading-6 text-[var(--sahby-ink)] placeholder:text-[var(--sahby-muted)] px-2 py-2 max-h-36"
           />
 
           <button

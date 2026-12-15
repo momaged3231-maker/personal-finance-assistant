@@ -47,7 +47,7 @@ function renderRichText(content: string) {
   const cleaned = content.replace(/(^|\n)#{1,6}\s+/g, "$1").replace(/`+/g, "");
   return cleaned.split(/(\*\*[^*\n]+\*\*)/g).map((part, i) =>
     part.startsWith("**") && part.endsWith("**") ? (
-      <strong key={i} className="font-extrabold">
+      <strong key={i} className="font-bold">
         {part.slice(2, -2)}
       </strong>
     ) : (
@@ -71,8 +71,8 @@ function ChatRow({ m, showAvatar, isSpeaking, confirmingSlot, onSpeak, onConfirm
     return (
       <div className="chat-msg-in flex flex-col items-center text-center px-2 pt-4 pb-3">
         <AssistantAvatar size="w-14 h-14 rounded-[20px]" />
-        <h3 className="mt-3 text-lg font-extrabold text-[var(--sahby-ink)]">أهلاً بيك، أنا صاحبي 👋</h3>
-        <p className="mt-1.5 text-sm leading-7 text-[var(--sahby-muted)] max-w-md">
+        <h3 className="mt-3 text-base font-extrabold text-[var(--sahby-ink)]">أهلاً بيك، أنا صاحبي 👋</h3>
+        <p className="mt-1.5 text-[13px] leading-6 text-[var(--sahby-muted)] max-w-md">
           اسألني عن فلوسك أو سيبني أسجلها لك بالكلام العادي — كتابة أو صوت.
           ولو في فاتورة، صوّرها بالكاميرا وأنا أسجلها لك.
         </p>
@@ -112,7 +112,7 @@ function ChatRow({ m, showAvatar, isSpeaking, confirmingSlot, onSpeak, onConfirm
         }`}
       >
         <div
-          className={`w-fit max-w-full px-4 py-3 text-[15px] leading-7 whitespace-pre-wrap break-words ${
+          className={`w-fit max-w-full px-3.5 py-2.5 text-[14px] leading-[1.65] font-normal whitespace-pre-wrap break-words ${
             isUser ? "chat-bubble-user" : "chat-bubble-assistant"
           }`}
         >
