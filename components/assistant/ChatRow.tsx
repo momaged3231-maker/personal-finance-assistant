@@ -40,6 +40,22 @@ interface ChatRowProps {
 
 const WELCOME_EXAMPLES = ["صرفت كام النهارده؟", "سجل 75 جنيه سجائر", "معايا كام؟", "لمحتي المالية"];
 
+// Minimal safe rich text: model answers arrive with **bold** and ##
+// headings. Render bold as <strong> (React-escaped, never innerHTML),
+// drop heading markers/backticks. Newlines stay via whitespace-pre-wrap.
+function renderRichText(content: string) {
+  const cleaned = content.replace(/(^|\n)#{1,6}\s+/g, "$1").replace(/`+/g, "");
+  return cleaned.split(/(\*\*[^*\n]+\*\*)/g).map((part, i) =>
+    part.startsWith("**") && part.endsWith("**") ? (
+      <strong key={i} className="font-extrabold">
+        {part.slice(2, -2)}
+      </strong>
+    ) : (
+      <span key={i}>{part}</span>
+    )
+  );
+}
+
 function AssistantAvatar({ size = "w-9 h-9" }: { size?: string }) {
   return (
     <div className={`${size} chat-avatar-ai relative rounded-2xl overflow-hidden shrink-0 mt-0.5`} aria-hidden="true">
@@ -100,7 +116,7 @@ function ChatRow({ m, showAvatar, isSpeaking, confirmingSlot, onSpeak, onConfirm
             isUser ? "chat-bubble-user" : "chat-bubble-assistant"
           }`}
         >
-          {m.content}
+          {renderRichText(m.content)}
         </div>
 
         {/* Parsed Action Cards — one per request, full readable width */}

@@ -56,6 +56,16 @@ test("tokens: chat surfaces use sahby tokens, not raw slate/blue palette", () =>
   assert.equal(card.includes("bg-slate-950"), false, "no legacy dark card interior");
 });
 
+test("rich text + scroll guard: bold renders safely, programmatic scrolls do not unstuck", () => {
+  const row = read("components/assistant/ChatRow.tsx");
+  assert.ok(row.includes("renderRichText"), "markdown-lite renderer exists");
+  assert.ok(row.includes("<strong"), "bold renders as strong (escaped, no innerHTML)");
+  assert.equal(row.includes("dangerouslySetInnerHTML"), false, "no innerHTML injection surface");
+  const chat = read("components/assistant/ChatBox.tsx");
+  assert.ok(chat.includes("programmaticScrollRef"), "programmatic scroll guard");
+  assert.ok(chat.includes("hasScrolledRef.current = false"), "history load jumps instantly to latest");
+});
+
 test("logic preserved: idempotency, AMBIG gate, optimistic send, persistence", () => {
   const chat = read("components/assistant/ChatBox.tsx");
   assert.ok(chat.includes("sahby-pending-actions-v1"), "pending-card persistence kept");
