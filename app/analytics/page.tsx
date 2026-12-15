@@ -42,8 +42,8 @@ interface AnalyticsData {
 }
 
 export default function AnalyticsPage() {
-  const [data, setData] = useState<AnalyticsData | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<AnalyticsData | null>(() => getCached<AnalyticsData>("analytics-view", 60_000));
+  const [loading, setLoading] = useState(() => !getCached<AnalyticsData>("analytics-view", 60_000));
   const [sharing, setSharing] = useState(false);
 
   // Budget Edit Modal State
@@ -52,13 +52,6 @@ export default function AnalyticsPage() {
   const [budgetLimitInput, setBudgetLimitInput] = useState("");
 
   const loadAnalytics = async () => {
-    const cached = getCached<AnalyticsData>("analytics-view", 60_000);
-    if (cached) {
-      setData(cached);
-      setLoading(false);
-    } else {
-      setLoading(true);
-    }
     try {
       const res = await fetch("/api/finance?view=analytics");
       if (res.ok) {
@@ -74,6 +67,8 @@ export default function AnalyticsPage() {
   };
 
   useEffect(() => {
+    // loadAnalytics only setStates after the fetch resolves.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     loadAnalytics();
   }, []);
 
@@ -249,7 +244,7 @@ export default function AnalyticsPage() {
         {/* Budgets List */}
         {!data.budgets || data.budgets.length === 0 ? (
           <p className="text-xs text-slate-500 py-3 text-center">
-            لم يتم ضبط حدود ميزانية بعد. انقر على "ضبط حد ميزانية لفئة" للبدء.
+            لم يتم ضبط حدود ميزانية بعد. انقر على &quot;ضبط حد ميزانية لفئة&quot; للبدء.
           </p>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 pt-2">

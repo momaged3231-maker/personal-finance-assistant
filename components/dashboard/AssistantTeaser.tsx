@@ -52,7 +52,7 @@ export default function AssistantTeaser() {
             href={`/assistant?q=${encodeURIComponent(p)}`}
             className="text-xs px-3 py-1.5 rounded-xl bg-slate-800/60 hover:bg-slate-800 border border-slate-700/50 text-slate-300 hover:text-white transition-colors"
           >
-            "{p}"
+            &quot;{p}&quot;
           </Link>
         ))}
       </div>

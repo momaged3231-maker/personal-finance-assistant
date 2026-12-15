@@ -36,5 +36,5 @@ test("rocket navigation: instant loading shell + cached dashboard/day paints", (
   assert.equal(dashboard.includes("duration-100"), true, "no 300ms entry fade");
 
   const day = readFileSync(join(root, "app/day/page.tsx"), "utf8");
-  assert.equal(day.includes('getCached<DayData>(cacheKey'), true, "day view paints from cache");
+  assert.equal(day.includes('getCached<DayData>(`day:'), true, "day view paints from cache");
 });

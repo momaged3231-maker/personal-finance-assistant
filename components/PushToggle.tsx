@@ -15,13 +15,16 @@ function base64UrlToUint8Array(input: string): Uint8Array<ArrayBuffer> {
 }
 
 export default function PushToggle() {
-  const [state, setState] = useState<NotifState>("loading");
+  const [state, setState] = useState<NotifState>(() =>
+    typeof window === "undefined" || !("serviceWorker" in navigator) || !("PushManager" in window)
+      ? "unsupported"
+      : "loading"
+  );
   const [configured, setConfigured] = useState(false);
 
   const syncState = useCallback(async () => {
     if (typeof window === "undefined" || !("serviceWorker" in navigator) || !("PushManager" in window)) {
-      setState("unsupported");
-      return;
+      return; // initial state already reflects unsupported environments
     }
     const reg = await navigator.serviceWorker.ready;
     const sub = await reg.pushManager.getSubscription().catch(() => null);
@@ -35,6 +38,8 @@ export default function PushToggle() {
         if (d && typeof d.configured === "boolean") setConfigured(d.configured);
       })
       .catch(() => undefined);
+    // setState runs only after awaits inside syncState — no cascade.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     syncState().catch(() => undefined);
   }, [syncState]);
 

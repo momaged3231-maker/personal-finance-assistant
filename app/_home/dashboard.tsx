@@ -45,8 +45,8 @@ interface DashboardData {
 }
 
 export default function DashboardPage() {
-  const [data, setData] = useState<DashboardData | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<DashboardData | null>(() => getCached<DashboardData>("finance", 60_000));
+  const [loading, setLoading] = useState(() => !getCached<DashboardData>("finance", 60_000));
 
   // Modals state
   const [isExpenseOpen, setIsExpenseOpen] = useState(false);
@@ -58,13 +58,8 @@ export default function DashboardPage() {
   const [sharing, setSharing] = useState(false);
 
   const fetchDashboard = useCallback(async () => {
-    // Instant paint from cache on repeat visits; background revalidation
-    // refreshes balances a moment later — no full-screen spinner.
-    const cached = getCached<DashboardData>("finance", 60_000);
-    if (cached) {
-      setData(cached);
-      setLoading(false);
-    }
+    // Cache paint happens via the useState initializers above; here we always
+    // revalidate in the background (no synchronous setState in effects).
     try {
       const res = await fetch("/api/finance", { cache: "no-store" });
       if (res.status === 401) {
@@ -84,19 +79,17 @@ export default function DashboardPage() {
   }, []);
 
   useEffect(() => {
+    // fetchDashboard only setStates after the fetch resolves (cache paint
+    // comes from the useState initializers) — no synchronous cascade.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchDashboard();
   }, [fetchDashboard]);
 
-  // Dynamic greeting
-  const [greeting, setGreeting] = useState("مساء الخير 👋");
-  useEffect(() => {
+  // Dynamic greeting — derived once at mount (no syncing effect).
+  const [greeting] = useState(() => {
     const hour = new Date().getHours();
-    if (hour >= 4 && hour < 13) {
-      setGreeting("صباح الخير 👋");
-    } else {
-      setGreeting("مساء الخير 👋");
-    }
-  }, []);
+    return hour >= 4 && hour < 13 ? "صباح الخير 👋" : "مساء الخير 👋";
+  });
 
   const handleShareWhatsApp = async () => {
     try {

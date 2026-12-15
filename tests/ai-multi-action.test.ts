@@ -38,7 +38,7 @@ test("owner sentence: 'سجل 50 سجاير و20 تبس و 150 تبس و 15 جن
 });
 
 test("owner directive: ambiguous items ask expense-vs-income; every card can edit type + category", () => {
-  const ai = readFileSync(join(root, "lib/ai/local-parser.ts"), "utf8");
+  const ai = readFileSync(join(root, "lib/ai/intents/money.ts"), "utf8");
   assert.equal(ai.includes("needsTypeConfirmation = category === \"أخرى\""), true, "unknown items are flagged ambiguous");
 
   const types = readFileSync(join(root, "lib/types.ts"), "utf8");
@@ -58,14 +58,15 @@ test("owner directive: ambiguous items ask expense-vs-income; every card can edi
 test("multi-request: assistant returns one action per request and ChatBox confirms each independently", () => {
   const ai = readFileSync(join(root, "lib/ai/local-parser.ts"), "utf8");
   const actions = readFileSync(join(root, "lib/ai/actions.ts"), "utf8");
+  const debts = readFileSync(join(root, "lib/ai/intents/debts.ts"), "utf8");
   assert.equal(actions.includes("splitAssistantRequests"), true);
   assert.equal(ai.includes("actions,"), true, "multi branch returns actions array");
   assert.equal(
-    ai.includes('debtPairs.length > 1'),
+    debts.includes('debtPairs.length > 1'),
     true,
     "all debts become separate actions"
   );
-  assert.equal(ai.includes("هسجلهم واحد واحد"), false, "no more silent 'write the next one'");
+  assert.equal(debts.includes("هسجلهم واحد واحد"), false, "no more silent 'write the next one'");
 
   const types = readFileSync(join(root, "lib/types.ts"), "utf8");
   assert.equal(types.includes("actions?: ParsedAction[]"), true);

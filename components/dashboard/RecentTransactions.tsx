@@ -163,6 +163,7 @@ export default function RecentTransactions({
 
       {/* Edit Modal */}
       <EditTransactionModal
+        key={editingTransaction?.id ?? "none"}
         isOpen={Boolean(editingTransaction)}
         onClose={() => setEditingTransaction(null)}
         transaction={editingTransaction}
