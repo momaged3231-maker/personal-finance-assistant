@@ -24,8 +24,8 @@ interface Message {
   action?: ParsedAction;
   /** Several requests in one message — each confirmed/saved independently. */
   actions?: ParsedAction[];
-  actionStatus?: "pending" | "confirmed" | "cancelled";
-  actionStatuses?: Record<number, "pending" | "confirmed" | "cancelled">;
+  actionStatus?: "pending" | "confirmed" | "cancelled" | "failed";
+  actionStatuses?: Record<number, "pending" | "confirmed" | "cancelled" | "failed">;
   /** User-adjusted type/category per action card before confirming. */
   actionDrafts?: Record<number, { type: string; category: string }>;
   createdAt: string;
@@ -34,6 +34,8 @@ interface Message {
 export default function ChatBox() {
   const searchParams = useSearchParams();
   const initialQuery = searchParams.get("q");
+
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
 
   const [messages, setMessages] = useState<Message[]>([
     {
@@ -136,6 +138,29 @@ export default function ChatBox() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialQuery]);
 
+  // Persist pending cards (with stable idempotency keys) so a refresh or
+  // retry never rotates the key or loses unconfirmed requests.
+  useEffect(() => {
+    try {
+      const pending = messages.filter(
+        (m) =>
+          m.role === "assistant" &&
+          (m.actions?.some((_, i) => {
+            const s = m.actionStatuses?.[i] || "pending";
+            return s === "pending" || s === "failed";
+          }) ||
+            (m.action && (m.actionStatus === "pending" || m.actionStatus === "failed")))
+      );
+      if (pending.length) {
+        sessionStorage.setItem("sahby-pending-actions-v1", JSON.stringify(pending));
+      } else {
+        sessionStorage.removeItem("sahby-pending-actions-v1");
+      }
+    } catch {
+      // storage unavailable — cards still work in-memory
+    }
+  }, [messages]);
+
   // Load remembered conversation from the server (memory) when the page opens
   useEffect(() => {
     let active = true;
@@ -145,7 +170,7 @@ export default function ChatBox() {
         if (!res.ok) return;
         const data = await res.json();
         const history: Array<{ role: "user" | "assistant"; content: string }> = data.history || [];
-        if (!active || history.length === 0) return;
+        if (!active) return;
 
         const loaded: Message[] = history.map((h, i) => ({
           id: "h-" + i + "-" + Date.now(),
@@ -156,7 +181,21 @@ export default function ChatBox() {
             minute: "2-digit",
           }),
         }));
-        setMessages(loaded);
+        // Restore unconfirmed cards (with their stable idempotency keys)
+        // persisted before a refresh — they survive with keys intact.
+        let restored: Message[] = [];
+        try {
+          const rawPending = sessionStorage.getItem("sahby-pending-actions-v1");
+          if (rawPending) {
+            const parsed = JSON.parse(rawPending) as Message[];
+            if (Array.isArray(parsed)) {
+              restored = parsed.filter((p) => p && p.id && (p.actions || p.action));
+            }
+          }
+        } catch {
+          // corrupted storage — ignore
+        }
+        setMessages(restored.length ? [...loaded, ...restored] : loaded);
       } catch (e) {
         console.error("Failed to load assistant history", e);
       }
@@ -260,8 +299,18 @@ export default function ChatBox() {
   async function handleConfirmAction(messageId: string, action: ParsedAction, actionIndex = 0) {
     const slot = `${messageId}:${actionIndex}`;
     const draft = messages.find((m) => m.id === messageId)?.actionDrafts?.[actionIndex];
+    // AMBIG gate: nothing is ledgered until the user picks type+category.
+    if (action.needsTypeConfirmation && !draft) {
+      setActionNotice("اختار النوع والتصنيف الأول قبل الحفظ 👆");
+      return;
+    }
     const effectiveAction: ParsedAction = draft
-      ? { ...action, type: draft.type as ParsedAction["type"], category: draft.category }
+      ? {
+          ...action,
+          type: draft.type as ParsedAction["type"],
+          category: draft.category,
+          typeConfirmedByUser: true,
+        }
       : action;
     setConfirmingId(slot);
     try {
@@ -298,7 +347,21 @@ export default function ChatBox() {
         speakText("تم حفظ العملية بنجاح وتحديث رصيدك فوراً");
       }
     } catch (e: unknown) {
-      alert(e instanceof Error ? e.message : "فشل الحفظ");
+      // Mark ONLY this card failed — siblings keep their states, and this
+      // card can be retried without re-executing anything that succeeded.
+      setMessages((prev) =>
+        prev.map((m) => {
+          if (m.id !== messageId) return m;
+          if (m.actions) {
+            return {
+              ...m,
+              actionStatuses: { ...(m.actionStatuses || {}), [actionIndex]: "failed" as const },
+            };
+          }
+          return { ...m, actionStatus: "failed" as const };
+        })
+      );
+      setActionNotice(e instanceof Error ? e.message : "فشل الحفظ — تقدر تعيد المحاولة من البطاقة");
     } finally {
       setConfirmingId(null);
     }
@@ -447,7 +510,7 @@ export default function ChatBox() {
                   const status = m.actions
                     ? m.actionStatuses?.[idx] || "pending"
                     : m.actionStatus || "pending";
-                  if (status !== "pending") return null;
+                  if (status !== "pending" && status !== "failed") return null;
                   return (
                     <ActionCard
                       key={m.id + "-action-" + idx}
@@ -456,6 +519,7 @@ export default function ChatBox() {
                       total={m.actions?.length || 1}
                       slotId={m.id + ":" + idx}
                       draft={m.actionDrafts?.[idx]}
+                      status={status === "failed" ? "failed" : "pending"}
                       confirming={confirmingId === m.id + ":" + idx}
                       onConfirm={() => handleConfirmAction(m.id, a, idx)}
                       onCancel={() => handleCancelAction(m.id, idx)}
@@ -463,6 +527,24 @@ export default function ChatBox() {
                     />
                   );
                 })}
+                {(() => {
+                  const statuses = m.actions
+                    ? m.actions.map((_, i) => m.actionStatuses?.[i] || "pending")
+                    : m.actionStatus
+                      ? [m.actionStatus]
+                      : [];
+                  if (!statuses.length || statuses.some((s) => s === "pending")) return null;
+                  const ok = statuses.filter((s) => s === "confirmed").length;
+                  const failed = statuses.filter((s) => s === "failed").length;
+                  const cancelled = statuses.filter((s) => s === "cancelled").length;
+                  return (
+                    <p className="mt-2 text-[11px] font-bold text-slate-300 bg-slate-900/50 border border-slate-800 rounded-lg px-2.5 py-1.5">
+                      النتيجة: تم تسجيل {ok} ✅
+                      {failed ? ` · فشل ${failed} ❌ (أعد المحاولة من بطاقته)` : ""}
+                      {cancelled ? ` · أُلغي ${cancelled}` : ""}
+                    </p>
+                  );
+                })()}
                 <div
                   className={`text-[10px] mt-1.5 ${
                     isUser ? "text-blue-200" : "text-slate-500"
@@ -497,6 +579,19 @@ export default function ChatBox() {
             className="px-2 py-0.5 rounded-lg bg-rose-600 text-white text-[11px] font-bold"
           >
             إيقاف
+          </button>
+        </div>
+      )}
+
+      {/* Action notice (ambiguous-card gate / confirm failures) */}
+      {actionNotice && (
+        <div className="px-4 py-2 bg-amber-500/15 border-t border-amber-500/30 flex items-center justify-between gap-3 text-xs text-amber-300">
+          <span className="font-bold">{actionNotice}</span>
+          <button
+            onClick={() => setActionNotice(null)}
+            className="px-2 py-0.5 rounded-lg bg-amber-600 text-white text-[11px] font-bold shrink-0"
+          >
+            إغلاق
           </button>
         </div>
       )}
