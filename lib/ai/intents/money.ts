@@ -8,7 +8,9 @@ import type { LocalParserContext } from "./shared";
 import { classifyIntent, resolveTransferAccounts } from "./classify";
 
 export async function handleMoneyIntents(ctx: LocalParserContext): Promise<AssistantResponse | null> {
-  const { rawQuery, query, accounts, cashAcc, bankAcc, vfAcc, hasRecurrenceHint } = ctx;
+  const { rawQuery, accounts, cashAcc, bankAcc, vfAcc, hasRecurrenceHint } = ctx;
+  // Polite prefixes («لو سمحت سجل…») must not hide the real command verb.
+  const query = ctx.query.replace(/^(لو\s+(سمحت|تكرمت)|من\s+فضلك|بعد\s+اذنك)\s+/i, "");
 // 0. Bank / InstaPay / Vodafone Cash notification pasting:
   // "قرأت إشعار البنك: تم خصم 200 ج.م من حسابك لدى المتجر..."
   const isBankNotification =
@@ -30,15 +32,16 @@ export async function handleMoneyIntents(ctx: LocalParserContext): Promise<Assis
   if (
     classification.intent === "debt_create" ||
     classification.intent === "debt_payment" ||
-    classification.intent === "debt_payment_incoming"
+    classification.intent === "debt_payment_incoming" ||
+    classification.intent === "balance_projection"
   ) {
-    return null;
+    return null; // debts handler / projection handler own these
   }
 
   // 1. Check for Expense Recording Commands:
   // "سجل 75 جنيه سجائر", "صرفت ٢٠ جنيه لبن رايب", "دفعت ٥٠ بنزين", "اشتريت ب 30 شاي"
   const isExpenseCommand =
-    (/^(سجل|صرفت|دفعت|اشتريت|ادفع|خصم)($|\s|[0-9])/i.test(query) ||
+    (/^(سجل|صرفت|دفعت|اشتريت|ادفع|خصم|سحبت|سحب)($|\s|[0-9])/i.test(query) ||
       (/(جنيه|ج\.م)/.test(query) && /(سجائر|اكل|شرب|غدا|عشا|فطار|بنزين|مواصلات|تاكسي|اوبر|قهوة|شاي|سوبرماركت|لبن)/i.test(query))) &&
     !/دين|ديون|قرض|سداد|مستحقات|هدف|ادخار|توفير/i.test(query) &&
     !(hasRecurrenceHint && /فاتورة|اشتراك/i.test(query)) &&
@@ -58,7 +61,8 @@ export async function handleMoneyIntents(ctx: LocalParserContext): Promise<Assis
     if (amountNum && amountNum > 0) {
       // Extract description
       let desc = query
-        .replace(/^(سجل|صرفت|دفعت|اشتريت|ادفع|خصم)\s*/i, "")
+        .replace(/^(سجل|صرفت|دفعت|اشتريت|ادفع|خصم|سحبت|سحب)\s*/i, "")
+        .replace(/\s*وسجلها\s*مصروف\s*$/i, "")
         .replace(/(\d+(\.\d+)?|٠|١|٢|٣|٤|٥|٦|٧|٨|٩)+\s*(جنيه|ج\.م|ج)?\s*/gi, "")
         .replace(/(من\s+الكاش|من\s+البنك|من\s+فودافون|كاش|بنك)/gi, "")
         .trim();
