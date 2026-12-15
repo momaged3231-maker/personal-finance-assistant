@@ -170,9 +170,10 @@ export async function GET(req: NextRequest) {
       superAdmin: resolvePlatformRole(actorUser) === "super_admin",
     });
     const totalBalance = accounts.reduce((acc, a) => acc + a.balance, 0);
-    const [obligations, budgets, dailySparkline] = await Promise.all([
+    const [obligations, budgets, categoryBreakdown, dailySparkline] = await Promise.all([
       getObligationsOverview(userId),
       getCategoryBudgets(undefined, userId),
+      getExpenseCategoriesBreakdown(undefined, userId),
       Promise.all(
         Array.from({ length: 14 }, async (_, i) => {
           const date = addDaysToDateString(getTodayDateString(), i - 13);
@@ -193,6 +194,10 @@ export async function GET(req: NextRequest) {
       totalObligations: obligations.totalObligations,
       budgets,
       dailySparkline,
+      topCategories: categoryBreakdown
+        .filter((c) => c.total > 0)
+        .sort((x, y) => y.total - x.total)
+        .slice(0, 3),
     });
   } catch (error: unknown) {
     console.error("API GET Error:", error);

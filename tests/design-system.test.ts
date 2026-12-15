@@ -146,6 +146,27 @@ test("phase 1: three-layer tokens, ui primitives, lint gate, route skeletons, ca
   assert.equal((bills.match(/bills-view/g) || []).length >= 4, true);
 });
 
+test("phase 3+: dark theme flips primitives; dashboard shows top expense categories", () => {
+  const css = readFileSync(join(root, "app/globals.css"), "utf8");
+  assert.equal(css.includes(':root[data-theme="dark"]'), true, "dark token layer exists");
+  assert.equal(css.includes("--sahby-paper-100: #0D1F17"), true, "dark paper primitive");
+  assert.equal(css.includes("--sahby-ink-900: #F2ECDC"), true, "ink flips to ivory");
+
+  const layout = readFileSync(join(root, "app/layout.tsx"), "utf8");
+  assert.equal(layout.includes("sahby-theme"), true, "persisted theme applied before paint");
+
+  const nav = readFileSync(join(root, "components/Navbar.tsx"), "utf8");
+  assert.equal(nav.includes("toggleTheme"), true);
+  assert.equal(nav.includes('aria-label={isDark ? "التبديل للوضع الفاتح" : "التبديل للوضع الليلي"}'), true);
+
+  const dashboard = readFileSync(join(root, "app/_home/dashboard.tsx"), "utf8");
+  assert.equal(dashboard.includes("أكبر تصنيف مصاريف الشهر ده"), true);
+  assert.equal(dashboard.includes("data.topCategories"), true);
+
+  const route = readFileSync(join(root, "app/api/finance/route.ts"), "utf8");
+  assert.equal(route.includes("topCategories: categoryBreakdown"), true, "server computes top categories");
+});
+
 test("design system: super-admin stats use bento cards; landing uses warm palette", () => {
   const superAdmin = readFileSync(join(root, "app/super-admin/page.tsx"), "utf8");
   assert.equal((superAdmin.match(/<Card[ >]/g) || []).length >= 3, true, "stats grid + two summary panels via ui Card");

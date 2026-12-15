@@ -1000,6 +1000,30 @@ body input::placeholder, body textarea::placeholder {
 .lp-bubble-user { background: var(--sahby-green) !important; color: #FFFDF8 !important; border-color: var(--sahby-green) !important; }
 .lp-bubble-bot { background: var(--sahby-surface-2) !important; color: var(--sahby-ink) !important; border-color: var(--sahby-line) !important; }
 
+/* --- Dark variant (same tokens, flipped primitives) ------------------------
+   Component/semantic tokens reference primitives by var(), so redefining the
+   primitives under [data-theme="dark"] flips the whole product at once.
+   Ink primitives flip meaning: ink-900 becomes ivory text on dark paper. */
+:root[data-theme="dark"] {
+  --sahby-green-900: #0E3527;
+  --sahby-green-700: #1E7A5C;
+  --sahby-green-600: #2A9A74;
+  --sahby-gold-600: #B08A35;
+  --sahby-gold-700: #C9A44C;
+  --sahby-gold-100: #3A3018;
+  --sahby-paper-50: #1B3126;
+  --sahby-paper-100: #0D1F17;
+  --sahby-paper-200: #243D2F;
+  --sahby-paper-300: #2E4A3A;
+  --sahby-ink-900: #F2ECDC;
+  --sahby-ink-600: #D8D2BE;
+  --sahby-line-300: #2E4A3A;
+  --sahby-danger-700: #E08A80;
+  --sahby-muted: #A8B3A4;
+  --color-muted: #A8B3A4;
+  --btn-primary-fg: #FFFDF8;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .bento-card, .bento-card:hover { transition: none; }
 }
