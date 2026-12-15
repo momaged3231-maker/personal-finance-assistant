@@ -17,12 +17,26 @@ interface KnowledgeDoc {
   source: string | null;
   chunks_count?: number;
   created_at: string;
+  document_ref?: string | null;
+  original_filename?: string | null;
+  version?: string | null;
+  review_date?: string | null;
+  effective_from?: string | null;
+  effective_until?: string | null;
+  supersedes_id?: number | null;
 }
 
 export default function KnowledgeManager({ notify }: { notify: Notify }) {
   const [docs, setDocs] = useState<KnowledgeDoc[]>([]);
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
+  const [source, setSource] = useState("");
+  const [documentRef, setDocumentRef] = useState("");
+  const [version, setVersion] = useState("");
+  const [reviewDate, setReviewDate] = useState("");
+  const [effectiveFrom, setEffectiveFrom] = useState("");
+  const [effectiveUntil, setEffectiveUntil] = useState("");
+  const [supersedesId, setSupersedesId] = useState("");
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -53,13 +67,30 @@ export default function KnowledgeManager({ notify }: { notify: Notify }) {
       const res = await fetch("/api/knowledge", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: title.trim(), content: content.trim() }),
+        body: JSON.stringify({
+          title: title.trim(),
+          content: content.trim(),
+          source: source.trim() || undefined,
+          document_ref: documentRef.trim() || undefined,
+          version: version.trim() || undefined,
+          review_date: reviewDate || undefined,
+          effective_from: effectiveFrom || undefined,
+          effective_until: effectiveUntil || undefined,
+          supersedes_id: supersedesId ? Number(supersedesId) : undefined,
+        }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "فشل الحفظ");
       notify(`تم حفظ المستند في قاعدة المعرفة (${data.chunksCount} مقطع) — المساعد يستخدمه تلقائياً!`);
       setTitle("");
       setContent("");
+      setSource("");
+      setDocumentRef("");
+      setVersion("");
+      setReviewDate("");
+      setEffectiveFrom("");
+      setEffectiveUntil("");
+      setSupersedesId("");
       const refresh = await fetch("/api/knowledge");
       if (refresh.ok) {
         const fresh = await refresh.json();
@@ -108,6 +139,19 @@ export default function KnowledgeManager({ notify }: { notify: Notify }) {
                 <span className="text-xs font-bold text-white block">{doc.title}</span>
                 <span className="text-[10px] text-slate-500">
                   {doc.chunks_count ?? 0} مقطع · {new Date(doc.created_at).toLocaleDateString("ar-EG")}
+                  {doc.document_ref ? ` · ${doc.document_ref}` : ""}
+                  {doc.version ? ` · إصدار ${doc.version}` : ""}
+                  {doc.review_date ? ` · مراجعة ${doc.review_date}` : ""}
+                  {doc.effective_from || doc.effective_until
+                    ? ` · سريان ${doc.effective_from || "…"} ← ${doc.effective_until || "…"}`
+                    : ""}
+                  {` · ${
+                    docs.some((other) => other.supersedes_id === doc.id)
+                      ? "مستبدَل بإصدار أحدث"
+                      : doc.effective_until && doc.effective_until < new Date().toISOString().slice(0, 10)
+                        ? "منتهي السريان"
+                        : "ساري"
+                  }`}
                   {doc.source ? ` · ${doc.source}` : ""}
                 </span>
               </div>
@@ -132,6 +176,15 @@ export default function KnowledgeManager({ notify }: { notify: Notify }) {
           onChange={(e) => setTitle(e.target.value)}
           className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:border-purple-500"
         />
+        <div className="grid grid-cols-2 gap-2">
+          <input type="text" placeholder="المصدر الرسمي (اختياري)" value={source} onChange={(e) => setSource(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 rounded-xl text-white text-xs focus:outline-none focus:border-purple-500" />
+          <input type="text" placeholder="رقم المستند (اختياري)" value={documentRef} onChange={(e) => setDocumentRef(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 rounded-xl text-white text-xs focus:outline-none focus:border-purple-500" />
+          <input type="text" placeholder="الإصدار (اختياري)" value={version} onChange={(e) => setVersion(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 rounded-xl text-white text-xs focus:outline-none focus:border-purple-500" />
+          <input type="date" placeholder="تاريخ المراجعة" value={reviewDate} onChange={(e) => setReviewDate(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 rounded-xl text-white text-xs focus:outline-none focus:border-purple-500" />
+          <input type="date" placeholder="سريان من" value={effectiveFrom} onChange={(e) => setEffectiveFrom(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 rounded-xl text-white text-xs focus:outline-none focus:border-purple-500" />
+          <input type="date" placeholder="سريان إلى" value={effectiveUntil} onChange={(e) => setEffectiveUntil(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 rounded-xl text-white text-xs focus:outline-none focus:border-purple-500" />
+          <input type="number" placeholder="يستبدل مستند رقم (اختياري)" value={supersedesId} onChange={(e) => setSupersedesId(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 rounded-xl text-white text-xs focus:outline-none focus:border-purple-500 col-span-2" />
+        </div>
         <textarea
           placeholder="المحتوى — اكتب أو الصق النص هنا (تُقسم لمقاطع تلقائياً)..."
           value={content}

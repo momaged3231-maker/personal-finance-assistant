@@ -396,7 +396,17 @@ CREATE TABLE IF NOT EXISTS public.knowledge_docs (
   title TEXT NOT NULL,
   source TEXT,
   created_by BIGINT REFERENCES public.users(id) ON DELETE SET NULL,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
+  created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
+  -- Provenance (PR-36): which original file/version, when reviewed, when
+  -- valid, and which older edition this one replaces (superseded docs are
+  -- excluded from retrieval; expired docs rank below current ones).
+  document_ref TEXT,
+  original_filename TEXT,
+  version TEXT,
+  review_date DATE,
+  effective_from DATE,
+  effective_until DATE,
+  supersedes_id BIGINT REFERENCES public.knowledge_docs(id) ON DELETE SET NULL
 );
 CREATE TABLE IF NOT EXISTS public.knowledge_chunks (
   id BIGSERIAL PRIMARY KEY,
@@ -409,6 +419,44 @@ ALTER TABLE public.knowledge_docs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.knowledge_chunks ENABLE ROW LEVEL SECURITY;
 CREATE INDEX IF NOT EXISTS idx_knowledge_chunks_tsv ON public.knowledge_chunks USING gin(content_tsv);
 CREATE INDEX IF NOT EXISTS idx_knowledge_chunks_doc ON public.knowledge_chunks(doc_id);
+CREATE INDEX IF NOT EXISTS idx_knowledge_docs_supersedes ON public.knowledge_docs(supersedes_id);
+CREATE INDEX IF NOT EXISTS idx_knowledge_docs_effective_until ON public.knowledge_docs(effective_until);
+
+-- Ranked retrieval (PR-36): ts_rank relevance first, current & unexpired
+-- editions before expired ones, superseded editions excluded entirely.
+-- Ties break by effective/review date, then ingestion recency.
+CREATE OR REPLACE FUNCTION public.search_knowledge_chunks(p_tsquery TEXT, p_limit INT DEFAULT 4)
+RETURNS TABLE(
+  chunk_id BIGINT, doc_id BIGINT, title TEXT, source TEXT, document_ref TEXT,
+  version TEXT, original_filename TEXT, review_date DATE, effective_from DATE,
+  effective_until DATE, is_current BOOLEAN, is_expired BOOLEAN, rel_rank REAL, content TEXT
+)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public
+AS $$
+  WITH q AS (SELECT to_tsquery('simple', p_tsquery) AS query)
+  SELECT
+    c.id, d.id, d.title, d.source, d.document_ref, d.version, d.original_filename,
+    d.review_date, d.effective_from, d.effective_until,
+    NOT EXISTS (SELECT 1 FROM public.knowledge_docs n WHERE n.supersedes_id = d.id),
+    (d.effective_until IS NOT NULL AND d.effective_until < CURRENT_DATE),
+    ts_rank(c.content_tsv, q.query)::REAL,
+    c.content
+  FROM public.knowledge_chunks c
+  JOIN public.knowledge_docs d ON d.id = c.doc_id
+  CROSS JOIN q
+  WHERE q.query IS NOT NULL
+    AND c.content_tsv @@ q.query
+    AND NOT EXISTS (SELECT 1 FROM public.knowledge_docs n WHERE n.supersedes_id = d.id)
+  ORDER BY
+    (CASE WHEN d.effective_until IS NOT NULL AND d.effective_until < CURRENT_DATE THEN 1 ELSE 0 END) ASC,
+    ts_rank(c.content_tsv, q.query) DESC,
+    COALESCE(d.effective_from, d.review_date, d.created_at::DATE) DESC NULLS LAST,
+    d.created_at DESC,
+    c.id ASC
+  LIMIT GREATEST(1, LEAST(COALESCE(p_limit,4), 20));
+$$;
+REVOKE ALL ON FUNCTION public.search_knowledge_chunks(TEXT, INT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.search_knowledge_chunks(TEXT, INT) TO service_role;
 
 -- 21. Long-term Memory Summaries (ملخصات متجددة لذاكرة المساعد طويلة المدى)
 CREATE TABLE IF NOT EXISTS public.ai_memory_summaries (

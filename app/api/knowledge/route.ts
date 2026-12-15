@@ -51,7 +51,27 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "العنوان والمحتوى مطلوبان" }, { status: 400 });
     }
 
-    const { docId, chunksCount } = await ingestKnowledgeDoc(title, content, source, userId);
+    // Optional provenance metadata (PR-36): original filename, document
+    // ref/version, review + validity dates, and the superseded edition.
+    const optionalDate = (v: unknown): string | null => {
+      const s = String(v || "").trim();
+      return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null;
+    };
+    const optionalText = (v: unknown, max = 200): string | null => {
+      const s = String(v || "").trim().slice(0, max);
+      return s || null;
+    };
+    const supersedesRaw = Number(body.supersedes_id);
+    const { docId, chunksCount } = await ingestKnowledgeDoc(title, content, source, userId, {
+      source,
+      documentRef: optionalText(body.document_ref),
+      originalFilename: optionalText(body.original_filename),
+      version: optionalText(body.version, 50),
+      reviewDate: optionalDate(body.review_date),
+      effectiveFrom: optionalDate(body.effective_from),
+      effectiveUntil: optionalDate(body.effective_until),
+      supersedesId: Number.isFinite(supersedesRaw) && supersedesRaw > 0 ? supersedesRaw : null,
+    });
     return NextResponse.json({ success: true, docId, chunksCount });
   } catch (error: unknown) {
     if (error instanceof Response) return error;
