@@ -92,8 +92,12 @@ export interface ParsedAction {
    *  and lets the customer edit type + category before saving. */
   needsTypeConfirmation?: boolean;
   /** Client-generated per-card key: confirming twice (retry/reconnect)
-   *  executes exactly once on the server. */
+   *  executes exactly once on the server. Scoped per user server-side and
+   *  fingerprinted against the payload (same key + different data = 409). */
   idempotencyKey?: string;
+  /** Set by the client only after the user explicitly picks type+category
+   *  on an ambiguous card. The server refuses to ledger anything without it. */
+  typeConfirmedByUser?: boolean;
   requiresConfirmation: boolean;
   confirmationMessage: string;
 }

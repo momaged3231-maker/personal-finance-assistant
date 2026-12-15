@@ -119,5 +119,5 @@ test("wiring: classifier/resolver in money handler, idempotency end-to-end", () 
 
   const schema = readFileSync(join(root, "supabase_schema.sql"), "utf8");
   assert.equal(schema.includes("idempotency_key TEXT"), true);
-  assert.equal(schema.includes("transactions_idempotency_key_uidx"), true);
+  assert.equal(schema.includes("transactions_user_idempotency_uidx"), true, "user-scoped composite index");
 });

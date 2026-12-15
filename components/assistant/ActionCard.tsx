@@ -55,6 +55,7 @@ interface ActionCardProps {
   total: number;
   slotId: string;
   draft?: ActionDraft;
+  status?: "pending" | "failed";
   confirming: boolean;
   onConfirm: () => void;
   onCancel: () => void;
@@ -67,11 +68,13 @@ export default function ActionCard({
   total,
   slotId,
   draft,
+  status = "pending",
   confirming,
   onConfirm,
   onCancel,
   onDraftChange,
 }: ActionCardProps) {
+  const failed = status === "failed";
   const effType = draft?.type || a.type;
   const effCategory = draft?.category || a.category;
   const isMoneyTx = a.type === "expense" || a.type === "income";
@@ -79,11 +82,15 @@ export default function ActionCard({
   const catOptions = baseCats.includes(effCategory) ? [...baseCats] : [effCategory, ...baseCats];
 
   return (
-    <div className="mt-3 p-3.5 rounded-2xl bg-slate-950/80 border border-indigo-500/40 space-y-3">
+    <div
+      className={`mt-3 p-3.5 rounded-2xl bg-slate-950/80 border space-y-3 ${
+        failed ? "border-rose-500/50" : "border-indigo-500/40"
+      }`}
+    >
       <div className="flex items-center justify-between text-xs pb-2 border-b border-slate-800">
         <span className="font-bold text-indigo-300 flex items-center gap-1.5">
           <Sparkles className="w-3.5 h-3.5" />
-          {total > 1
+          {failed ? "فشل — أعد المحاولة" : total > 1
             ? `طلب ${index + 1} من ${total}`
             : a.type === "transaction_delete" || a.type === "debt_delete" || a.type === "savings_goal_delete"
             ? "طلب حذف"
@@ -163,6 +170,14 @@ export default function ActionCard({
         </p>
       )}
 
+      {/* Explicit summary before saving — amount + from/to are always shown,
+          including default-resolved transfers («حوّل 500» → كاش ← بنك). */}
+      {a.confirmationMessage && (
+        <p className="text-[11px] leading-relaxed text-slate-300 whitespace-pre-wrap bg-slate-900/60 border border-slate-800 rounded-lg px-2.5 py-2">
+          {a.confirmationMessage}
+        </p>
+      )}
+
       <div className="flex items-center gap-2 pt-1">
         <button
           onClick={onConfirm}
@@ -175,7 +190,9 @@ export default function ActionCard({
             <CheckCircle2 className="w-3.5 h-3.5" />
           )}
           <span>
-            {["transaction_delete", "debt_delete", "savings_goal_delete", "transaction_update"].includes(a.type)
+            {failed
+              ? "إعادة المحاولة"
+              : ["transaction_delete", "debt_delete", "savings_goal_delete", "transaction_update"].includes(a.type)
               ? "تأكيد"
               : "تأكيد وتسجيل الآن"}
           </span>

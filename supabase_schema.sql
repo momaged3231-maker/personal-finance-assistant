@@ -118,9 +118,10 @@ CREATE TABLE IF NOT EXISTS public.transactions (
   idempotency_key TEXT,
   CONSTRAINT transactions_amount_positive CHECK (amount > 0)
 );
--- Idempotency: one saved transaction per client-generated confirm key.
-CREATE UNIQUE INDEX IF NOT EXISTS transactions_idempotency_key_uidx
-  ON public.transactions(idempotency_key) WHERE idempotency_key IS NOT NULL;
+-- Idempotency: one saved transaction per (user, client-generated confirm key).
+-- Tenant-scoped so identical keys from different users never collide.
+CREATE UNIQUE INDEX IF NOT EXISTS transactions_user_idempotency_uidx
+  ON public.transactions(user_id, idempotency_key) WHERE idempotency_key IS NOT NULL;
 
 -- 6. User Settings Table (إعدادات المستخدم الخاصة: الراتب، رمز العملة، تفضيلات المساعد)
 CREATE TABLE IF NOT EXISTS public.settings (

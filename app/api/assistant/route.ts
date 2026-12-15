@@ -84,11 +84,32 @@ export async function POST(req: NextRequest) {
     if (confirmAction) {
       const action = confirmAction as ParsedAction;
 
+      // AMBIG safety: an ambiguous card creates NO ledger entry until the
+      // user explicitly chose type+category (typeConfirmedByUser).
+      if (action.needsTypeConfirmation && !action.typeConfirmedByUser) {
+        return NextResponse.json(
+          { error: "اختر النوع والتصنيف أولاً قبل الحفظ" },
+          { status: 409 }
+        );
+      }
+
       // Idempotency: a retried confirm (reconnect/double-click) returns the
-      // already-saved transaction instead of executing twice.
+      // already-saved transaction instead of executing twice. The key is
+      // user-scoped (composite unique index) and fingerprinted: the same
+      // key with different money data is rejected, never silently merged.
       if (action.idempotencyKey && ["expense", "income", "transfer"].includes(action.type)) {
         const existing = await findTransactionByIdempotencyKey(userId, action.idempotencyKey);
         if (existing) {
+          const fingerprintMismatch =
+            Number(existing.amount) !== action.amount ||
+            existing.type !== action.type ||
+            Number(existing.account_id) !== action.accountId;
+          if (fingerprintMismatch) {
+            return NextResponse.json(
+              { error: "مفتاح Idempotency مستخدم ببيانات مختلفة — حدّث الصفحة وأعد إرسال الطلب" },
+              { status: 409 }
+            );
+          }
           return NextResponse.json({
             text: "تم حفظ العملية مسبقاً ✅ (منعاً للتكرار)",
             executed: true,
