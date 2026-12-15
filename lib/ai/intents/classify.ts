@@ -12,6 +12,7 @@ export type IntentKind =
   | "debt_create"
   | "debt_payment"
   | "debt_payment_incoming"
+  | "balance_projection"
   | "query"
   | "unknown";
 
@@ -27,7 +28,20 @@ const KNOWN_EXPENSE_HINTS =
 
 export function classifyIntent(segment: string): Classification {
   // Strip vowel marks/shadda so حوّلت/حوّش match their plain verbs.
-  const q = segment.trim().replace(/[\u064B-\u0652\u0640]/g, "");
+  let q = segment.trim().replace(/[\u064B-\u0652\u0640]/g, "");
+
+  // Polite prefixes («لو سمحت سجل…») mask the real command verb — strip first.
+  q = q.replace(/^(لو\s+(سمحت|تكرمت)|من\s+فضلك|بعد\s+اذنك)\s+/i, "");
+
+  // BALANCE_PROJECTION wins over every transaction verb: a hypothetical
+  // ("لو سحبت… هيفضل معايا كام؟") is a question to compute, never a booking.
+  const hypothetical =
+    /(لو|هيفضل|هيتبقى|هيبقى|هبقى|بعد\s+ما|كام\s+هيتبقى|رصيدي\s+هيبقى)/.test(q);
+  const balanceQuestion =
+    /(كام|رصيد|معايا|هيتبقى|هيفضل|هيبقى|هبقى)/.test(q);
+  if (hypothetical && balanceQuestion) {
+    return { intent: "balance_projection", ambiguous: false };
+  }
 
   // Incoming debt payment: someone paying ME back.
   if (/(دفعلي|دفع\s+لي|سددلي|سدد\s+لي)/i.test(q) || /من\s+دينه/i.test(q)) {
@@ -71,8 +85,8 @@ export function classifyIntent(segment: string): Classification {
   if (/(رصيد|كام|وريني|المتاح|لمحة|تقرير|ملخص|موقف|باقي|عليا\s+كام|ليا\s+كام)/i.test(q) && !/\d/.test(q.replace(/^(سجل|صرفت|دفعت|دخلت|جالي|قبضت)\s*/, ""))) {
     return { intent: "query", ambiguous: false };
   }
-  // Expense verbs.
-  if (/^(سجل|صرفت|دفعت|اشتريت|ادفع|خصم)/i.test(q)) {
+  // Expense verbs (سحبت = withdrew-and-spent as a booking when NOT hypothetical).
+  if (/^(سجل|صرفت|دفعت|اشتريت|ادفع|خصم|سحبت|سحب)/i.test(q)) {
     return { intent: "expense", ambiguous: false };
   }
   return { intent: "unknown", ambiguous: true, reason: "نية غير واضحة" };

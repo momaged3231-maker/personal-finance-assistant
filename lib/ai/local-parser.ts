@@ -3,6 +3,7 @@ import { requireTenantUserId } from "../user-session";
 import type { AssistantResponse } from "../types";
 import { splitAssistantRequests } from "./actions";
 import { normalizeArabic } from "./text";
+import { handleBalanceProjectionIntent } from "./intents/projection";
 import { handleGamEyaIntent } from "./intents/gamEya";
 import { handleMoneyIntents } from "./intents/money";
 import { handleManageIntents } from "./intents/manage";
@@ -72,6 +73,7 @@ export async function handleLocalEgyptianQuery(
   };
 
   for (const handler of [
+    handleBalanceProjectionIntent,
     handleGamEyaIntent,
     handleMoneyIntents,
     handleManageIntents,
