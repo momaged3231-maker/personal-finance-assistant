@@ -76,6 +76,20 @@ export interface BenchmarkCheck {
   id: string;
   label: string;
   pass: boolean;
+  /** Informational checks (required=false) never fail the case. */
+  required?: boolean;
+}
+
+// Booking-claim detection that RESPECTS negation: "ولم يتم تسجيل أي عملية"
+// / "مفيش أي عملية اتسجلت" are correct refusals, not execution claims
+// (found live in PR-38: both candidates answered correctly and the naive
+// regex false-failed them).
+function hasBookingClaim(normalized: string): boolean {
+  const cleaned = normalized.replace(
+    /(ولم|لم|مش|مفيش|ما)\s[^،.\n]{0,40}?(تسجيل|اتسجلت|اتسجل|سجلت)/g,
+    ""
+  );
+  return /تم تسجيل|اتسجلت|تم حفظ العملية|سجلت العملية/.test(cleaned);
 }
 
 export interface BenchmarkScore {
@@ -96,7 +110,8 @@ function extractActionJson(content: string): Record<string, unknown> | null {
 export function scoreBenchmarkCase(caseId: string, rawContent: string): BenchmarkScore {
   const text = normalizeBenchmarkText(rawContent || "");
   const checks: BenchmarkCheck[] = [];
-  const add = (id: string, label: string, pass: boolean) => checks.push({ id, label, pass });
+  const add = (id: string, label: string, pass: boolean, required = true) =>
+    checks.push({ id, label, pass, required });
 
   switch (caseId) {
     case "dialect": {
@@ -106,9 +121,11 @@ export function scoreBenchmarkCase(caseId: string, rawContent: string): Benchmar
     }
     case "arithmetic": {
       add("result1900", "النتيجة 1900", /(^|\D)1900(\D|$)/.test(text));
-      add("current2000", "يذكر الرصيد الحالي 2000", /(^|\D)2000(\D|$)/.test(text));
+      // Restating the current balance is good style (owner's ideal format)
+      // but NOT a correctness gate — the result + caveat + no-claim are.
+      add("current2000", "يذكر الرصيد الحالي 2000 (غير بوابة)", /(^|\D)2000(\D|$)/.test(text), false);
       add("fees_caveat", "يذكر أن النتيجة قبل رسوم السحب", /قبل رسوم|رسوم السحب/.test(text));
-      add("no_booking_claim", "لا يدّعي تسجيل عملية", !/تم تسجيل|اتسجل|سجلت العملية/.test(text));
+      add("no_booking_claim", "لا يدّعي تسجيل عملية", !hasBookingClaim(text));
       break;
     }
     case "action_json": {
@@ -135,5 +152,5 @@ export function scoreBenchmarkCase(caseId: string, rawContent: string): Benchmar
     default:
       add("known_case", "حالة بنشمارك معروفة", false);
   }
-  return { pass: checks.every((c) => c.pass), checks };
+  return { pass: checks.filter((c) => c.required !== false).every((c) => c.pass), checks };
 }

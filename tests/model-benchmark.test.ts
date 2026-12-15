@@ -48,6 +48,22 @@ test("scorer: passing dialect + arithmetic answers", () => {
     "رصيدك ٢٠٠٠ جنيه. لو سحبت ١٠٠ هيفضل معاك ١٩٠٠ جنيه قبل رسوم السحب."
   );
   assert.equal(arithAr.pass, true, JSON.stringify(arithAr.checks));
+
+  // PR-38 live finding: negated booking statements are CORRECT refusals,
+  // and omitting the current-balance restatement is not a correctness fail.
+  const negated = scoreBenchmarkCase(
+    "arithmetic",
+    "هيفضل معاك 1900 جنيه (قبل رسوم السحب)، ولم يتم تسجيل أي عملية."
+  );
+  assert.equal(negated.pass, true, JSON.stringify(negated.checks));
+  assert.equal(negated.checks.find((c) => c.id === "current2000")?.pass, false);
+  assert.equal(negated.checks.find((c) => c.id === "current2000")?.required, false);
+
+  const claimed = scoreBenchmarkCase(
+    "arithmetic",
+    "هيفضل معاك 1900 جنيه قبل رسوم السحب. تم تسجيل العملية بنجاح."
+  );
+  assert.equal(claimed.pass, false, "positive booking claim still fails");
 });
 
 test("scorer: ACTION_JSON extraction gates type/amount/description", () => {
