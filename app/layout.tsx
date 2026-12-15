@@ -40,6 +40,12 @@ export default function RootLayout({
       <head>
         <link rel="preload" href="/fonts/UMBXrPdDqW66y0Y2usFeaijdA4M5.woff2" as="font" type="font/woff2" crossOrigin="anonymous" />
         <link rel="preload" href="/fonts/UMBXrPdDqW66y0Y2usFeai3dAw.woff2" as="font" type="font/woff2" crossOrigin="anonymous" />
+        {/* Apply persisted theme before first paint (no light flash) */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `(function(){try{if(localStorage.getItem('sahby-theme')==='dark')document.documentElement.dataset.theme='dark';}catch(e){}})();`,
+          }}
+        />
       </head>
       <body className="font-sans min-h-screen flex flex-col antialiased relative">
         {/* 2px signature top accent line */}

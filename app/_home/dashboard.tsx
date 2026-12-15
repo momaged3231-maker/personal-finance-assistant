@@ -41,6 +41,7 @@ interface DashboardData {
   totalObligations?: number;
   budgets?: CategoryBudgetItem[];
   dailySparkline?: Array<{ date: string; expense: number; net: number }>;
+  topCategories?: Array<{ category: string; total: number }>;
 }
 
 export default function DashboardPage() {
@@ -126,6 +127,11 @@ export default function DashboardPage() {
     );
   }
 
+  const topCategories = [...(data.topCategories || [])]
+    .filter((c) => c.total > 0)
+    .sort((x, y) => y.total - x.total)
+    .slice(0, 3);
+
   return (
     <div className="space-y-5 animate-in fade-in duration-100">
       {/* Editorial hero + Available-money tile — Warm Arabic Editorial × Bento v2 */}
@@ -201,6 +207,37 @@ export default function DashboardPage() {
               .map((b) => (
                 <BulletBar key={b.category} label={b.category} spent={b.spent_amount} limit={b.monthly_limit} format={formatEgp} />
               ))}
+          </div>
+        </section>
+      )}
+
+      {/* Top expense categories this month */}
+      {topCategories.length > 0 && (
+        <section className="bento-card bento-wide">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-bold text-white">أكبر تصنيف مصاريف الشهر ده</h3>
+            <Link href="/analytics" className="text-[11px] font-bold text-emerald-300 hover:underline">
+              كل التحليلات
+            </Link>
+          </div>
+          <div className="space-y-3 mt-3">
+            {topCategories.map((c) => {
+              const max = topCategories[0]?.total || 1;
+              return (
+                <div key={c.category}>
+                  <div className="flex items-baseline justify-between text-xs mb-1">
+                    <span className="font-bold text-slate-200">{c.category}</span>
+                    <span className="ink-stat font-bold">{formatEgp(c.total)}</span>
+                  </div>
+                  <div className="h-2.5 rounded-full bg-slate-200/70 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-l from-[var(--color-accent)] to-[var(--color-brand)] transition-all duration-500"
+                      style={{ width: `${Math.max(4, Math.round((c.total / max) * 100))}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </section>
       )}

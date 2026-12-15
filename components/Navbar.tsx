@@ -18,6 +18,8 @@ import {
   ArrowLeft,
   Receipt,
   Layers3,
+  Moon,
+  Sun,
 } from "lucide-react";
 import { UserRecord } from "@/lib/types";
 
@@ -40,6 +42,23 @@ export default function Navbar() {
   const pathname = usePathname();
   const [session, setSession] = useState<SessionData | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [isDark, setIsDark] = useState(false);
+
+  // Theme init (inline script in layout already applied the dataset value).
+  useEffect(() => {
+    setIsDark(document.documentElement.dataset.theme === "dark");
+  }, []);
+
+  function toggleTheme() {
+    const next = !isDark;
+    setIsDark(next);
+    document.documentElement.dataset.theme = next ? "dark" : "light";
+    try {
+      localStorage.setItem("sahby-theme", next ? "dark" : "light");
+    } catch {
+      // storage blocked — theme still applies for this session
+    }
+  }
 
   // Guest marketing mode: light theme, clean CTAs (works at / and /landing)
   const isGuestLanding = !session?.authenticated && (pathname === "/landing" || pathname === "/");
@@ -276,6 +295,17 @@ export default function Navbar() {
                   </Link>
                 </>
               )}
+
+              {/* Theme toggle (Warm Editorial light/dark from same tokens) */}
+              <button
+                type="button"
+                onClick={toggleTheme}
+                aria-label={isDark ? "التبديل للوضع الفاتح" : "التبديل للوضع الليلي"}
+                aria-pressed={isDark}
+                className="p-2 rounded-xl border border-slate-700 bg-slate-800/70 text-slate-300 hover:text-emerald-300 transition-colors cursor-pointer min-h-[44px] min-w-[44px] flex items-center justify-center"
+              >
+                {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+              </button>
 
               {/* User Session Pill */}
               {session?.authenticated ? (
