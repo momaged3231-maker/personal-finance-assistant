@@ -34,6 +34,7 @@ export default function ChatBox() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const nearBottomRef = useRef(true);
   const hasScrolledRef = useRef(false);
+  const programmaticScrollRef = useRef(false);
   const [showScrollDown, setShowScrollDown] = useState(false);
 
   const [autoSpeak, setAutoSpeak] = useState(false);
@@ -67,12 +68,21 @@ export default function ChatBox() {
     el.style.height = Math.min(el.scrollHeight, 144) + "px";
   }, [input]);
 
+  function scrollToBottomNow(behavior: ScrollBehavior) {
+    const el = scrollRef.current;
+    if (!el) return;
+    programmaticScrollRef.current = true;
+    el.scrollTo({ top: el.scrollHeight, behavior });
+    window.setTimeout(() => {
+      programmaticScrollRef.current = false;
+    }, 700);
+  }
+
   // Stick-to-bottom: smooth-append only while the user is near the end;
   // reading history above is never yanked. First paint jumps instantly.
   useEffect(() => {
-    const el = scrollRef.current;
-    if (!el || !nearBottomRef.current) return;
-    el.scrollTo({ top: el.scrollHeight, behavior: hasScrolledRef.current ? "smooth" : "auto" });
+    if (!scrollRef.current || !nearBottomRef.current) return;
+    scrollToBottomNow(hasScrolledRef.current ? "smooth" : "auto");
     hasScrolledRef.current = true;
   }, [messages, loading]);
 
@@ -80,16 +90,24 @@ export default function ChatBox() {
     const el = scrollRef.current;
     if (!el) return;
     const near = el.scrollHeight - el.scrollTop - el.clientHeight < 90;
+    // Ignore intermediate positions of our own programmatic scroll —
+    // otherwise a smooth jump to the bottom flips stickiness off midway.
+    if (programmaticScrollRef.current) {
+      if (near) {
+        programmaticScrollRef.current = false;
+        nearBottomRef.current = true;
+        setShowScrollDown(false);
+      }
+      return;
+    }
     nearBottomRef.current = near;
     setShowScrollDown(!near && messagesRef.current.length > 1);
   }
 
   function scrollToBottom() {
-    const el = scrollRef.current;
-    if (!el) return;
     nearBottomRef.current = true;
     setShowScrollDown(false);
-    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    scrollToBottomNow("smooth");
   }
 
   // Scan a receipt / invoice photo with AI vision
@@ -213,6 +231,10 @@ export default function ChatBox() {
         } catch {
           // corrupted storage — ignore
         }
+        // History paint jumps straight to the latest message (no smooth
+        // descent through the whole transcript on open).
+        hasScrolledRef.current = false;
+        nearBottomRef.current = true;
         setMessages(restored.length ? [...loaded, ...restored] : loaded);
       } catch (e) {
         console.error("Failed to load assistant history", e);
@@ -572,7 +594,7 @@ export default function ChatBox() {
       </div>
 
       {/* Quick suggestion chips */}
-      <div className="shrink-0 px-3 sm:px-4 pt-2.5 pb-1 bg-[var(--sahby-paper)] flex items-center gap-2 overflow-x-auto no-scrollbar">
+      <div className="shrink-0 px-3 sm:px-4 pt-2.5 pb-1 bg-[var(--sahby-paper)] flex items-center gap-2 overflow-x-auto no-scrollbar [mask-image:linear-gradient(to_left,transparent_0,black_28px)]">
         {quickChips.map((chip) => (
           <button
             key={chip}
