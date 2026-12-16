@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { singleFlight } from "../apps/mobile/src/lib/session";
+import { singleFlight } from "../apps/mobile/src/lib/offlineQueue";
 
 test("single-flight: concurrent refreshes share ONE in-flight promise", async () => {
   let calls = 0;

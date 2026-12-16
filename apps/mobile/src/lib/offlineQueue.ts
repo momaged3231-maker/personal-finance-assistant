@@ -35,6 +35,22 @@ export interface StoredPendingConfirm {
   ownerUserId: string | null;
 }
 
+/** Single-flight guard: concurrent callers share ONE in-flight promise,
+ *  so parallel API calls can never race the same refresh token twice.
+ *  Lives here (dependency-free) so root unit tests can import it without
+ *  pulling Capacitor/native modules. */
+export function singleFlight<T>(
+  run: () => Promise<T>,
+  holder: { current: Promise<T> | null }
+): Promise<T> {
+  if (holder.current) return holder.current;
+  const p = run().finally(() => {
+    if (holder.current === p) holder.current = null;
+  });
+  holder.current = p;
+  return p;
+}
+
 const QUEUE_KEY = "sahby:pending-confirms-v1";
 
 function bytesToB64(bytes: Uint8Array): string {

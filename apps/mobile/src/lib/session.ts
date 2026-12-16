@@ -1,5 +1,6 @@
 import { API_BASE_URL } from "./config";
 import { getOrCreateDeviceId } from "./device";
+import { singleFlight } from "./offlineQueue";
 import { getSessionVault } from "./vault";
 
 // Mobile session manager (Gate 1):
@@ -12,16 +13,6 @@ let accessToken: string | null = null;
 let accessExpSec = 0;
 let currentUserId: number | null = null;
 
-/** Single-flight guard: concurrent callers share ONE in-flight promise,
- *  so parallel API calls can never race the same refresh token twice. */
-export function singleFlight<T>(run: () => Promise<T>, holder: { current: Promise<T> | null }): Promise<T> {
-  if (holder.current) return holder.current;
-  const p = run().finally(() => {
-    if (holder.current === p) holder.current = null;
-  });
-  holder.current = p;
-  return p;
-}
 const refreshHolder: { current: Promise<string | null> | null } = { current: null };
 
 export function getCurrentUserId(): number | null {
