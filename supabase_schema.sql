@@ -458,6 +458,32 @@ $$;
 REVOKE ALL ON FUNCTION public.search_knowledge_chunks(TEXT, INT) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.search_knowledge_chunks(TEXT, INT) TO service_role;
 
+-- 21b. Mobile sessions (PR-41 prototype, Gate 1 — NOT applied to prod yet):
+-- one row per device login; refresh tokens stored ONLY as SHA-256 hashes;
+-- rotation marks the predecessor revoked (replaced_by_id) and reuse of a
+-- revoked token revokes the whole family. session_version snapshot links
+-- the row to the global invalidation mechanism (password change/logout-all).
+CREATE TABLE IF NOT EXISTS public.mobile_sessions (
+  id BIGSERIAL PRIMARY KEY,
+  user_id BIGINT NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  device_id TEXT,
+  family_id TEXT NOT NULL,
+  refresh_token_hash TEXT NOT NULL,
+  session_version INT NOT NULL DEFAULT 0,
+  expires_at TIMESTAMPTZ NOT NULL,
+  revoked_at TIMESTAMPTZ,
+  replaced_by_id BIGINT REFERENCES public.mobile_sessions(id) ON DELETE SET NULL,
+  last_used_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
+);
+CREATE UNIQUE INDEX IF NOT EXISTS mobile_sessions_refresh_hash_uindex
+  ON public.mobile_sessions(refresh_token_hash);
+CREATE INDEX IF NOT EXISTS idx_mobile_sessions_user ON public.mobile_sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_mobile_sessions_family ON public.mobile_sessions(family_id);
+ALTER TABLE public.mobile_sessions ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.mobile_sessions FROM PUBLIC, anon, authenticated;
+GRANT ALL ON public.mobile_sessions TO service_role;
+
 -- 21. Long-term Memory Summaries (ملخصات متجددة لذاكرة المساعد طويلة المدى)
 CREATE TABLE IF NOT EXISTS public.ai_memory_summaries (
   id BIGSERIAL PRIMARY KEY,

@@ -1,6 +1,20 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { verifyValue } from "@/lib/cookie-sign";
+import { parseMobileAccessPayload } from "@/lib/session";
+
+// Mobile (Capacitor) API origins — exact-match allowlist only. CORS here is
+// transport plumbing, NOT authentication: every API route still verifies
+// the Bearer token + session_version server-side (lib/auth.ts).
+const MOBILE_CORS_ORIGINS = new Set(["https://localhost", "http://localhost", "capacitor://localhost"]);
+
+function applyMobileCors(res: NextResponse, origin: string): void {
+  res.headers.set("Access-Control-Allow-Origin", origin);
+  res.headers.set("Vary", "Origin");
+  res.headers.set("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
+  res.headers.set("Access-Control-Allow-Headers", "Authorization,Content-Type,x-device-id");
+  res.headers.set("Access-Control-Max-Age", "86400");
+}
 
 /**
  * Apply a baseline of security headers to every response.
@@ -28,6 +42,16 @@ function secure(res: NextResponse, request: NextRequest): NextResponse {
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
+  // Mobile preflight (Capacitor origin → Vercel API). Exact-origin only;
+  // no credentials are involved (Bearer tokens, not cookies, cross-origin).
+  const requestOrigin = request.headers.get("origin") || "";
+  const corsOrigin = MOBILE_CORS_ORIGINS.has(requestOrigin) ? requestOrigin : null;
+  if (corsOrigin && pathname.startsWith("/api/") && request.method === "OPTIONS") {
+    const res = new NextResponse(null, { status: 204 });
+    applyMobileCors(res, corsOrigin);
+    return secure(res, request);
+  }
+
   // 1. Skip Next.js internal files, static assets, and favicon
   if (
     pathname.startsWith("/_next") ||
@@ -51,7 +75,13 @@ export function proxy(request: NextRequest) {
   //    Values are HMAC-signed so a cookie can't be forged to impersonate an admin.
   const userIdCookie = request.cookies.get("finance_user_id")?.value;
   const impersonateCookie = request.cookies.get("finance_impersonate_user_id")?.value;
-  const isAuthenticated = Boolean(verifyValue(userIdCookie) || verifyValue(impersonateCookie));
+  // Mobile Bearer (signature + expiry checked here; session_version and
+  // standing are enforced per-route by requireActiveUser, like cookies).
+  const bearerHeader = request.headers.get("authorization") || "";
+  const bearerPayload = bearerHeader.toLowerCase().startsWith("bearer ")
+    ? parseMobileAccessPayload(verifyValue(bearerHeader.slice(7).trim()))
+    : null;
+  const isAuthenticated = Boolean(verifyValue(userIdCookie) || verifyValue(impersonateCookie) || bearerPayload);
 
   // 3. Define public routes
   const isPublicRoute =
@@ -73,13 +103,15 @@ export function proxy(request: NextRequest) {
   //    Root (/) is public: its page renders the landing for guests.
   if (!isAuthenticated && !isPublicRoute) {
     if (pathname.startsWith("/api/")) {
-      return secure(
+      const res = secure(
         NextResponse.json(
           { error: "غير مصرح - يرجى تسجيل الدخول أولاً", unauthenticated: true },
           { status: 401 }
         ),
         request
       );
+      if (corsOrigin) applyMobileCors(res, corsOrigin);
+      return res;
     }
     const landingUrl = new URL("/", request.url);
     return secure(NextResponse.redirect(landingUrl), request);
@@ -91,7 +123,9 @@ export function proxy(request: NextRequest) {
     return secure(NextResponse.redirect(dashboardUrl), request);
   }
 
-  return secure(NextResponse.next(), request);
+  const finalRes = secure(NextResponse.next(), request);
+  if (corsOrigin && pathname.startsWith("/api/")) applyMobileCors(finalRes, corsOrigin);
+  return finalRes;
 }
 
 export const config = {

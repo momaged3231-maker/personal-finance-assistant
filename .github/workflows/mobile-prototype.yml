@@ -1,0 +1,64 @@
+name: Mobile Prototype (Gate 0)
+
+# Builds the bundled mobile UI and a debug APK on CI (JDK 17 + Android SDK
+# are not available on the dev machine). Prototype evidence only — this
+# workflow never deploys anything. Release (R8) builds need signing
+# secrets, which are intentionally not configured yet.
+
+on:
+  push:
+    branches:
+      - "feat/**"
+    paths:
+      - "apps/mobile/**"
+      - ".github/workflows/mobile-prototype.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: apps/mobile/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages (platform 37)
+        run: |
+          sdkmanager "platforms;android-37" "build-tools;37.0.0" "platform-tools"
+
+      - name: Install mobile deps
+        working-directory: apps/mobile
+        run: npm ci || npm install
+
+      - name: Build local UI bundle
+        working-directory: apps/mobile
+        run: npm run build
+
+      - name: Gate 0 secrets scan
+        working-directory: apps/mobile
+        run: npm run scan:secrets
+
+      - name: Sync Capacitor Android
+        working-directory: apps/mobile
+        run: npx cap sync android
+
+      - name: Assemble debug APK (prototype)
+        working-directory: apps/mobile/android
+        run: ./gradlew assembleDebug
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sahby-mobile-prototype-apk
+          path: apps/mobile/android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
