@@ -31,11 +31,15 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - uses: android-actions/setup-android@v3
-
+      # NOTE: android-actions/setup-android v3 tries to install the legacy
+      # "tools" package, which modern SDK repos no longer publish. The
+      # ubuntu runner image ships cmdline-tools; drive sdkmanager directly.
       - name: Install Android SDK packages (platform 37)
         run: |
-          sdkmanager "platforms;android-37" "build-tools;37.0.0" "platform-tools"
+          export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
+          export PATH="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin:$ANDROID_SDK_ROOT/platform-tools:$PATH"
+          yes | sdkmanager --sdk_root="$ANDROID_SDK_ROOT" --licenses > /dev/null || true
+          sdkmanager --sdk_root="$ANDROID_SDK_ROOT" "platforms;android-37" "build-tools;37.0.0" "platform-tools"
 
       - name: Install mobile deps
         working-directory: apps/mobile
