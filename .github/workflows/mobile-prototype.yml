@@ -46,8 +46,8 @@ jobs:
           LATEST=$(sdkmanager --sdk_root="$ANDROID_SDK_ROOT" --list 2>/dev/null | grep -oE "platforms;android-[0-9]+" | sort -uV | tail -1)
           API="${LATEST#platforms;android-}"
           echo "Latest available platform: $LATEST (API $API)"
-          sdkmanager --sdk_root="$ANDROID_SDK_ROOT" "$LATEST" "build-tools;${API}.0.0" "platform-tools" \
-            || sdkmanager --sdk_root="$ANDROID_SDK_ROOT" "$LATEST" "platform-tools"
+          sdkmanager --sdk_root="$ANDROID_SDK_ROOT" --channel=3 "$LATEST" "build-tools;${API}.0.0" "platform-tools" \
+            || sdkmanager --sdk_root="$ANDROID_SDK_ROOT" --channel=3 "$LATEST" "platform-tools"
           sed -i "s/compileSdkVersion = 37/compileSdkVersion = ${API}/; s/targetSdkVersion = 37/targetSdkVersion = ${API}/" apps/mobile/android/variables.gradle
           grep -E "SdkVersion" apps/mobile/android/variables.gradle
 
