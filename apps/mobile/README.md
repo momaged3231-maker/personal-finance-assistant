@@ -11,7 +11,7 @@ npm run build          # tsc + vite -> dist/ (local assets only)
 npm run scan:secrets   # Gate 0: no server secrets in dist/
 ```
 
-## Android (CI or local with JDK 17 + Android SDK)
+## Android (CI or local with JDK 21 + Android SDK)
 ```bash
 npm run build
 npx cap sync android

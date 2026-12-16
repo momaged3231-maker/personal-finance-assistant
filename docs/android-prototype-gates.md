@@ -21,7 +21,12 @@ merged, deployed, or migrated to production** until a separate approval.
 - Central `API_BASE_URL` (`src/lib/config.ts`, `VITE_API_BASE_URL`
   override). Relative `/api/...` calls never occur in the mobile build.
 - APK assembly runs in GitHub Actions (`.github/workflows/mobile-prototype.yml`,
-  JDK 17 + Android SDK 37) because the dev machine has no Android SDK.
+  JDK 21 — Capacitor 9 compiles with `--release 21`, verified in CI — +
+  Android SDK) because the dev machine has no Android SDK. CI currently
+  installs API 36 (the newest installable platform in runner repos;
+  android-37 is not published there yet, checked stable + canary) and
+  retargets only its ephemeral `variables.gradle` copy; the committed
+  file stays at compile/target 37 per the owner matrix.
   Debug APK only at this stage; Release/R8 needs owner signing secrets.
 
 ## Gate 1 — Mobile authentication · 🟡 CODE+UNIT PASS, live proof pending isolated env

@@ -1,6 +1,6 @@
 name: Mobile Prototype (Gate 0)
 
-# Builds the bundled mobile UI and a debug APK on CI (JDK 17 + Android SDK
+# Builds the bundled mobile UI and a debug APK on CI (JDK 21 + Android SDK
 # are not available on the dev machine). Prototype evidence only — this
 # workflow never deploys anything. Release (R8) builds need signing
 # secrets, which are intentionally not configured yet.
@@ -26,10 +26,12 @@ jobs:
           cache: npm
           cache-dependency-path: apps/mobile/package-lock.json
 
-      - uses: actions/setup-java@v4
+      # Capacitor 9 libraries compile with --release 21 (verified in CI:
+      # JDK 17 fails with "invalid source release: 21").
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
 
       # NOTE: android-actions/setup-android v3 tries to install the legacy
       # "tools" package, which modern SDK repos no longer publish. The
