@@ -10,6 +10,7 @@
 /apps/mobile/android/local.properties
 /apps/mobile/android/app/google-services.json
 /apps/mobile/android/app/src/main/assets/public/
+/apps/mobile/.env.prototype.local
 /.pnp
 .pnp.*
 .yarn/*

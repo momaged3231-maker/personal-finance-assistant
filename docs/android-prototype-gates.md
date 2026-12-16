@@ -110,6 +110,47 @@ app → relaunch → sync → exactly-once on the server).
   the API 28 WebView-provider (Chrome) verification.
 - Release (R8) build test needs the Play signing keystore in CI secrets.
 
+## PR-42 hardening (owner review blockers fixed)
+
+1. **Atomic rotation** — `rotate_mobile_session` RPC: one transaction,
+   `FOR UPDATE` row lock, successor insert + predecessor revoke, plus
+   in-RPC device-match and `session_version` checks; reuse revokes the
+   family atomically. Client refresh is single-flight
+   (`apps/mobile/src/lib/session.ts`). Concurrent-refresh proof is a
+   live case in `prototype-live-test.mjs`.
+2. **Device binding is mandatory for Bearer** — `requireActiveUser`
+   refuses Bearer requests without `x-device-id`; login/refresh reject
+   header≠body device (403); refresh rejects device mismatch in the RPC
+   (`device_mismatch`, no minting).
+3. **Queue tenant isolation** — every pending confirm carries
+   `ownerUserId`; enqueue fails closed without one; sync decrypts/sends
+   only the current owner's entries and preserves everyone else's
+   untouched. Mandatory A→logout→B scenario covered by unit test
+   (zero sends under B) and pending device proof.
+4. **Fail-closed vault** — secure-storage plugin is now a static import
+   (Vite bundles it provably) and native vault creation runs a real
+   set/get/remove probe; failure throws and blocks login instead of
+   degrading to memory storage. Access token stays memory-only.
+5. **SDK probe correction** — CI now probes `platforms;android-37`
+   alone (separate from build-tools): still not installable in runner
+   repos (stable+canary, 2026-12-16), so CI falls back to API 36 +
+   AndroidX core 1.16.0 in its ephemeral copy only. Committed matrix
+   stays compile/target 37.
+
+### Isolated environment (owner action, then live re-run)
+
+Supabase branching needs the Pro plan (verified: `PaymentRequiredException`
+on this org), and the Sahby MCP has no `create_project` — so the
+isolated project is created by the owner in the dashboard
+("sahby-android-prototype", free tier), credentials go into the local
+gitignored `apps/mobile/.env.prototype.local`, then:
+
+```bash
+node apps/mobile/setup-prototype-env.mjs        # applies prototype-schema.sql (isolated only; refuses prod ref)
+# start web dev server with that env exported (SUPABASE_URL etc. + COOKIE_SIGNING_SECRET from the same file)
+node apps/mobile/prototype-live-test.mjs        # Gate 1 + Gate 4 live assertions, PASS/FAIL per check
+```
+
 ## Constraints honored
 
 No web-auth behavior change · no accounting/amount/posting changes ·

@@ -41,17 +41,12 @@ export function issueAccessToken(
   return signValue(formatMobileAccessPayload(userId, sessionVersion, exp, deviceFingerprintHex));
 }
 
-export type RotationDecision = "missing" | "reuse" | "expired" | "rotate";
-
-export function decideRotation(
-  row: { revoked_at: string | null; expires_at: string } | null,
-  now: Date = new Date()
-): RotationDecision {
-  if (!row) return "missing";
-  if (row.revoked_at) return "reuse";
-  if (new Date(row.expires_at).getTime() <= now.getTime()) return "expired";
-  return "rotate";
-}
+// Rotation decisions are made INSIDE the rotate_mobile_session RPC
+// (single transaction, FOR UPDATE row lock) — never by read-then-write
+// here (PR-41 review: two concurrent refreshes with the same token could
+// both read "valid" and mint two live successors). The RPC returns:
+//   rotate | missing | reuse | expired | device_mismatch | version_mismatch
+// On "reuse" the RPC revokes the whole family atomically.
 
 export interface MobileTokenPair {
   accessToken: string;
@@ -59,6 +54,7 @@ export interface MobileTokenPair {
   accessExpiresInSec: number;
   sessionId: number;
   familyId: string;
+  userId: number;
 }
 
 function newRefreshToken(): string {
@@ -97,104 +93,58 @@ export async function createMobileSession(
     accessExpiresInSec: MOBILE_ACCESS_TTL_SEC,
     sessionId: Number((data as { id: number }).id),
     familyId,
+    userId,
   };
 }
 
 export async function rotateMobileSession(
   refreshToken: string,
+  presentedDeviceId: string | null,
   deviceFingerprintHex: string | null
 ): Promise<MobileTokenPair | null> {
   const client = requireSupabase();
-  const hash = hashRefreshToken(refreshToken);
-  const { data: row, error } = await client
-    .from("mobile_sessions")
-    .select("*")
-    .eq("refresh_token_hash", hash)
-    .maybeSingle();
-  if (error) throw error;
-
-  const decision = decideRotation(row as { revoked_at: string | null; expires_at: string } | null);
-  if (decision === "missing") return null;
-  if (decision === "reuse") {
-    // A rotated/revoked token was presented again: assume theft, kill
-    // the whole family (every device session derived from this login).
-    console.error(
-      JSON.stringify({
-        event: "mobile_refresh_reuse_detected",
-        familyId: (row as { family_id?: string }).family_id || null,
-      })
-    );
-    await client
-      .from("mobile_sessions")
-      .update({ revoked_at: new Date().toISOString() })
-      .eq("family_id", (row as { family_id: string }).family_id)
-      .is("revoked_at", null);
-    return null;
-  }
-  if (decision === "expired") {
-    await client
-      .from("mobile_sessions")
-      .update({ revoked_at: new Date().toISOString() })
-      .eq("id", (row as { id: number }).id);
-    return null;
-  }
-
-  const existing = row as {
-    id: number;
-    user_id: number;
-    device_id: string | null;
-    family_id: string;
-    session_version: number;
-  };
-
-  // Global invalidation (password change / logout-all / block) rides the
-  // existing session_version: a bumped version kills refresh too.
-  const { data: userRow, error: userErr } = await client
-    .from("users")
-    .select("id, session_version")
-    .eq("id", existing.user_id)
-    .maybeSingle();
-  if (userErr) throw userErr;
-  const currentVersion = Number((userRow as { session_version?: number } | null)?.session_version ?? 0);
-  if (!userRow || currentVersion !== existing.session_version) {
-    await client
-      .from("mobile_sessions")
-      .update({ revoked_at: new Date().toISOString() })
-      .eq("id", existing.id);
-    return null;
-  }
-
   const nextRefresh = newRefreshToken();
-  const { data: inserted, error: insErr } = await client
-    .from("mobile_sessions")
-    .insert({
-      user_id: existing.user_id,
-      device_id: existing.device_id,
-      family_id: existing.family_id,
-      refresh_token_hash: hashRefreshToken(nextRefresh),
-      session_version: existing.session_version,
-      expires_at: refreshExpiryIso(),
-    })
-    .select("id")
-    .single();
-  if (insErr || !inserted) throw insErr || new Error("mobile session rotate insert failed");
-  const newId = Number((inserted as { id: number }).id);
-
-  await client
-    .from("mobile_sessions")
-    .update({
-      revoked_at: new Date().toISOString(),
-      replaced_by_id: newId,
-      last_used_at: new Date().toISOString(),
-    })
-    .eq("id", existing.id);
-
+  // Atomic rotation in ONE Postgres transaction (rotate_mobile_session):
+  // row-locked read -> device/session_version checks -> insert successor
+  // -> revoke predecessor. Concurrent refreshes with the same token
+  // serialize on the row lock; the loser sees revoked_at set and the RPC
+  // returns "reuse", revoking the family. Exactly one successor branch
+  // can ever be minted from a given refresh token.
+  const { data, error } = await client.rpc("rotate_mobile_session", {
+    p_old_hash: hashRefreshToken(refreshToken),
+    p_new_hash: hashRefreshToken(nextRefresh),
+    p_new_expires: refreshExpiryIso(),
+    p_presented_device_id: presentedDeviceId,
+  });
+  if (error) throw error;
+  const row = (Array.isArray(data) ? data[0] : data) as {
+    decision?: string;
+    user_id?: number;
+    family_id?: string;
+    session_version?: number;
+    new_id?: number | null;
+  } | null;
+  if (!row || !row.decision) return null;
+  if (row.decision === "reuse") {
+    console.error(
+      JSON.stringify({ event: "mobile_refresh_reuse_detected", familyId: row.family_id || null })
+    );
+    return null;
+  }
+  if (row.decision !== "rotate" || !row.new_id) {
+    // expired | device_mismatch | version_mismatch | missing: refuse
+    // without minting anything. The RPC already handled revocation for
+    // expired/version cases; device mismatch leaves the row untouched
+    // (a stolen token probe must not lock out the legitimate device).
+    return null;
+  }
   return {
-    accessToken: issueAccessToken(existing.user_id, existing.session_version, deviceFingerprintHex),
+    accessToken: issueAccessToken(Number(row.user_id), Number(row.session_version), deviceFingerprintHex),
     refreshToken: nextRefresh,
     accessExpiresInSec: MOBILE_ACCESS_TTL_SEC,
-    sessionId: newId,
-    familyId: existing.family_id,
+    sessionId: Number(row.new_id),
+    familyId: String(row.family_id),
+    userId: Number(row.user_id),
   };
 }
 

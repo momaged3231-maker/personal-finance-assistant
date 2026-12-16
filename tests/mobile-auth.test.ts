@@ -13,7 +13,6 @@ import {
 import {
   issueAccessToken,
   hashRefreshToken,
-  decideRotation,
   MOBILE_ACCESS_TTL_SEC,
 } from "../lib/mobile-auth";
 
@@ -51,39 +50,37 @@ test("issueAccessToken: TTL-bounded and verifiable", () => {
   assert.ok(before > 0);
 });
 
-test("refresh hashing + rotation decisions (reuse = family kill)", () => {
+test("refresh hashing + atomic RPC rotation contract", () => {
   const h = hashRefreshToken("some-refresh-token-value");
   assert.equal(h.length, 64, "sha256 hex");
   assert.notEqual(h, "some-refresh-token-value", "raw token is never the stored value");
   assert.equal(hashRefreshToken("some-refresh-token-value"), h, "deterministic");
 
-  const now = new Date("2026-12-16T00:00:00Z");
-  assert.equal(decideRotation(null, now), "missing");
-  assert.equal(
-    decideRotation({ revoked_at: "2026-12-15T00:00:00Z", expires_at: "2027-01-01T00:00:00Z" }, now),
-    "reuse",
-    "presenting an already-rotated token is reuse"
-  );
-  assert.equal(
-    decideRotation({ revoked_at: null, expires_at: "2026-12-01T00:00:00Z" }, now),
-    "expired"
-  );
-  assert.equal(
-    decideRotation({ revoked_at: null, expires_at: "2027-01-01T00:00:00Z" }, now),
-    "rotate"
-  );
+  // Rotation happens inside ONE Postgres transaction with a row lock —
+  // concurrent refreshes serialize and exactly one successor is minted.
+  const schema = read("supabase_schema.sql");
+  assert.ok(schema.includes("CREATE OR REPLACE FUNCTION public.rotate_mobile_session"), "atomic RPC exists");
+  assert.ok(schema.includes("FOR UPDATE"), "row lock serializes concurrent rotation");
+  for (const decision of ["'reuse'", "'device_mismatch'", "'version_mismatch'", "'expired'", "'rotate'"]) {
+    assert.ok(schema.includes(decision), `RPC decision ${decision} handled`);
+  }
+  const mobileAuth = read("lib/mobile-auth.ts");
+  assert.ok(mobileAuth.includes('rpc("rotate_mobile_session"'), "TS calls the atomic RPC (no read-then-write)");
+  assert.equal(mobileAuth.includes("decideRotation"), false, "no client-side rotation decision anymore");
 });
 
 test("wiring: cookie-first unified auth, same standing checks, no web change", () => {
   const auth = read("lib/auth.ts");
   assert.ok(auth.includes("getBearerSession"), "Bearer session resolver exists");
   assert.ok(
-    auth.includes("(await getBaseSession()) ?? (await getBearerSession())"),
+    auth.includes("const cookieBase = await getBaseSession();") &&
+      auth.includes("const base = cookieBase ?? bearerBase;"),
     "cookie keeps priority; Bearer is fallback (web unchanged)"
   );
   assert.ok(auth.includes("sessionVersionMatches(base.version"), "session_version still enforced for Bearer");
   assert.ok(auth.includes("isDeviceBlocked(presentedDeviceId"), "device block still enforced");
   assert.ok(auth.includes("evaluateUserAccess(baseUser)"), "standing/expiry still enforced");
+  assert.ok(auth.includes("if (viaBearer && !presentedDeviceId) throw forbidden()"), "Bearer REQUIRES x-device-id (cannot skip binding by omitting the header)");
 
   const proxy = read("proxy.ts");
   assert.ok(proxy.includes("MOBILE_CORS_ORIGINS"), "exact-origin CORS allowlist");
@@ -98,6 +95,7 @@ test("wiring: cookie-first unified auth, same standing checks, no web change", (
   const loginBlock = route.slice(route.indexOf("mobile_login"), route.indexOf("mobile_refresh"));
   assert.equal(loginBlock.includes('cookieStore.set("finance_user_id"'), false, "mobile login sets no cookie");
   assert.ok(route.includes("createMobileSession"), "mobile login creates a device session");
+  assert.ok(route.includes("عدم تطابق بيانات الجهاز"), "header/body device mismatch rejected at login + refresh");
 
   const schema = read("supabase_schema.sql");
   assert.ok(schema.includes("CREATE TABLE IF NOT EXISTS public.mobile_sessions"), "sessions table in schema (migration file only)");

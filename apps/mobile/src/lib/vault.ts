@@ -1,15 +1,21 @@
 import { Capacitor } from "@capacitor/core";
+import { SecureStoragePlugin } from "capacitor-secure-storage-plugin";
 
-// Session vault (Gate 1 + Gate 2 storage requirements):
+// Session vault (Gate 1 + Gate 2 storage requirements, PR-42 hardening):
 // - Refresh token: encrypted at rest in native secure storage
-//   (Android Keystore-backed plugin). Never localStorage/IndexedDB.
+//   (Android Keystore-backed). Never localStorage/IndexedDB.
 // - Access token: memory only (session.ts).
-// - Offline-queue encryption key: 32 random bytes stored in the same
-//   secure storage on native; memory-only in the browser prototype.
+// - Offline-queue encryption key: 32 random bytes in the same secure
+//   storage on native; memory-only in the browser prototype.
 // - The password is NEVER stored anywhere client-side.
 //
-// The secure-storage plugin is loaded dynamically so the browser dev
-// preview (and the web bundle scan) never depends on native-only code.
+// FAIL-CLOSED on native (owner review): the plugin is imported
+// STATISTICALLY so Vite bundles it provably (no dynamic specifier), and
+// getSessionVault() runs a real set/get/remove probe before returning a
+// native vault. If anything about native secure storage is unavailable,
+// it THROWS — login is refused rather than silently degrading to a
+// memory vault that loses the session on restart. The memory vault is
+// only for the browser dev preview, never for native builds.
 
 export interface SessionVault {
   kind: "native-secure" | "memory";
@@ -21,6 +27,7 @@ export interface SessionVault {
 
 const REFRESH_KEY = "sahby.refreshToken";
 const QUEUE_KEY_MATERIAL = "sahby.queueKeyB64";
+const PROBE_KEY = "__sahby_vault_probe__";
 
 function bytesToB64(bytes: Uint8Array): string {
   let s = "";
@@ -57,32 +64,35 @@ class MemoryVault implements SessionVault {
   }
 }
 
-interface SecureStoragePluginLike {
-  get(options: { key: string }): Promise<{ value: string | null }>;
-  set(options: { key: string; value: string }): Promise<void>;
-  remove(options: { key: string }): Promise<void>;
-}
-
 class NativeSecureVault implements SessionVault {
   kind = "native-secure" as const;
-  constructor(private plugin: SecureStoragePluginLike) {}
 
   async getRefreshToken(): Promise<string | null> {
-    const res = await this.plugin.get({ key: REFRESH_KEY });
+    const res = await SecureStoragePlugin.get({ key: REFRESH_KEY });
     return res.value || null;
   }
   async setRefreshToken(token: string): Promise<void> {
-    await this.plugin.set({ key: REFRESH_KEY, value: token });
+    await SecureStoragePlugin.set({ key: REFRESH_KEY, value: token });
   }
   async clearSession(): Promise<void> {
-    await this.plugin.remove({ key: REFRESH_KEY });
+    await SecureStoragePlugin.remove({ key: REFRESH_KEY });
   }
   async getQueueKeyMaterial(): Promise<Uint8Array> {
-    const existing = await this.plugin.get({ key: QUEUE_KEY_MATERIAL });
+    const existing = await SecureStoragePlugin.get({ key: QUEUE_KEY_MATERIAL });
     if (existing.value) return b64ToBytes(existing.value);
     const generated = crypto.getRandomValues(new Uint8Array(32));
-    await this.plugin.set({ key: QUEUE_KEY_MATERIAL, value: bytesToB64(generated) });
+    await SecureStoragePlugin.set({ key: QUEUE_KEY_MATERIAL, value: bytesToB64(generated) });
     return generated;
+  }
+}
+
+async function assertNativeVaultWorks(): Promise<void> {
+  const probeValue = crypto.randomUUID();
+  await SecureStoragePlugin.set({ key: PROBE_KEY, value: probeValue });
+  const readBack = await SecureStoragePlugin.get({ key: PROBE_KEY });
+  await SecureStoragePlugin.remove({ key: PROBE_KEY }).catch(() => undefined);
+  if (readBack.value !== probeValue) {
+    throw new Error("secure storage probe mismatch");
   }
 }
 
@@ -90,17 +100,17 @@ let cached: Promise<SessionVault> | null = null;
 
 export function getSessionVault(): Promise<SessionVault> {
   if (!cached) {
-    cached = (async () => {
+    cached = (async (): Promise<SessionVault> => {
       if (Capacitor.isNativePlatform()) {
         try {
-          const specifier = "capacitor-secure-storage-plugin";
-          const mod = (await import(/* @vite-ignore */ specifier)) as {
-            SecureStoragePlugin?: SecureStoragePluginLike;
-          };
-          if (mod.SecureStoragePlugin) return new NativeSecureVault(mod.SecureStoragePlugin);
+          await assertNativeVaultWorks();
         } catch {
-          console.warn("secure-storage plugin unavailable — falling back to memory vault (prototype only)");
+          cached = null; // allow a later retry to re-probe, but never degrade
+          throw new Error(
+            "خزنة الجهاز الآمنة (Keystore) غير متاحة على هذا الجهاز — لن يتم تسجيل الدخول بدون تخزين محمي"
+          );
         }
+        return new NativeSecureVault();
       }
       return new MemoryVault();
     })();

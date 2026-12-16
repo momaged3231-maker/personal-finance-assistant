@@ -36,12 +36,14 @@ jobs:
       # NOTE: android-actions/setup-android v3 tries to install the legacy
       # "tools" package, which modern SDK repos no longer publish. The
       # ubuntu runner image ships cmdline-tools; drive sdkmanager directly.
-      # android-37 is not published in runner repos yet (verified stable +
-      # canary 2026-12-16; --list also surfaces non-installable preview
-      # entries like android-38, so probe by real installs instead):
-      # try 37, then 36, then 35 on the stable channel and point the CI
-      # copy of variables.gradle at whichever installed. The committed
-      # file stays 37 per the owner matrix; revisit at release time.
+      # Probe the PLATFORM package alone first (owner review: a combined
+      # install failure does not prove the platform itself is missing —
+      # build-tools may be the unavailable piece). android-37 was not
+      # installable on stable/canary in this runner image (2026-12-16),
+      # and --list surfaces non-installable preview entries (android-38),
+      # so probe by real installs: platform alone, then build-tools.
+      # The CI copy of variables.gradle is pointed at whatever installed;
+      # the committed file stays 37 per the owner matrix.
       - name: Install Android SDK packages (latest installable)
         run: |
           export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
@@ -49,8 +51,8 @@ jobs:
           yes | sdkmanager --sdk_root="$ANDROID_SDK_ROOT" --licenses > /dev/null || true
           INSTALLED=""
           for API in 37 36 35; do
-            echo "Trying platforms;android-$API ..."
-            if sdkmanager --sdk_root="$ANDROID_SDK_ROOT" --channel=0 "platforms;android-$API" "build-tools;$API.0.0" "platform-tools"; then
+            echo "Trying platform android-$API (alone)..."
+            if sdkmanager --sdk_root="$ANDROID_SDK_ROOT" --channel=0 "platforms;android-$API" "platform-tools"; then
               INSTALLED="$API"
               break
             fi
@@ -60,7 +62,15 @@ jobs:
             sdkmanager --sdk_root="$ANDROID_SDK_ROOT" --list 2>/dev/null | grep -oE "(platforms|build-tools);android-[0-9]+|build-tools;[0-9]+\.0\.0" | sort -u | tail -30
             exit 1
           fi
-          echo "Installed API level: $INSTALLED"
+          BT=""
+          for cand in "$INSTALLED.0.0" 36.0.0 35.0.0; do
+            echo "Trying build-tools;$cand ..."
+            if sdkmanager --sdk_root="$ANDROID_SDK_ROOT" --channel=0 "build-tools;$cand"; then
+              BT="$cand"
+              break
+            fi
+          done
+          echo "Installed API level: $INSTALLED (build-tools: ${BT:-none-new})"
           sed -i "s/compileSdkVersion = 37/compileSdkVersion = ${INSTALLED}/; s/targetSdkVersion = 37/targetSdkVersion = ${INSTALLED}/" apps/mobile/android/variables.gradle
           # Template AndroidX core 1.19.1 requires compileSdk >= 37 (AAR
           # metadata check). When CI falls back to API 36, pin the CI copy

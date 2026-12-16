@@ -10,12 +10,30 @@ import { getSessionVault } from "./vault";
 
 let accessToken: string | null = null;
 let accessExpSec = 0;
+let currentUserId: number | null = null;
+
+/** Single-flight guard: concurrent callers share ONE in-flight promise,
+ *  so parallel API calls can never race the same refresh token twice. */
+export function singleFlight<T>(run: () => Promise<T>, holder: { current: Promise<T> | null }): Promise<T> {
+  if (holder.current) return holder.current;
+  const p = run().finally(() => {
+    if (holder.current === p) holder.current = null;
+  });
+  holder.current = p;
+  return p;
+}
+const refreshHolder: { current: Promise<string | null> | null } = { current: null };
+
+export function getCurrentUserId(): number | null {
+  return currentUserId;
+}
 
 interface AuthResponse {
   success?: boolean;
   accessToken?: string;
   refreshToken?: string;
   accessExpiresInSec?: number;
+  userId?: number;
   user?: { id?: number; name?: string; email?: string };
   error?: string;
 }
@@ -41,6 +59,9 @@ export function getAccessTokenMemory(): string | null {
 }
 
 export async function loginWithPassword(email: string, password: string): Promise<AuthResponse["user"]> {
+  // Fail-closed vault BEFORE any credential leaves the device (Gate 1):
+  // on native, if Keystore-backed storage is unavailable we refuse to log
+  // in rather than pretending a session persists.
   const vault = await getSessionVault();
   const data = await postAuth("mobile_login", {
     email,
@@ -48,6 +69,7 @@ export async function loginWithPassword(email: string, password: string): Promis
     deviceId: getOrCreateDeviceId(),
   });
   storeTokens(data);
+  if (data.user?.id != null) currentUserId = data.user.id;
   if (data.refreshToken) await vault.setRefreshToken(data.refreshToken);
   return data.user;
 }
@@ -56,22 +78,26 @@ export async function refreshAccessToken(force = false): Promise<string | null> 
   if (!force && accessToken && accessExpSec > Math.floor(Date.now() / 1000) + 30) {
     return accessToken;
   }
-  const vault = await getSessionVault();
-  const refreshToken = await vault.getRefreshToken();
-  if (!refreshToken) return null;
-  try {
-    const data = await postAuth("mobile_refresh", {
-      refreshToken,
-      deviceId: getOrCreateDeviceId(),
-    });
-    storeTokens(data);
-    if (data.refreshToken) await vault.setRefreshToken(data.refreshToken);
-    return accessToken;
-  } catch {
-    accessToken = null;
-    accessExpSec = 0;
-    return null;
-  }
+  return singleFlight(async () => {
+    const vault = await getSessionVault();
+    const refreshToken = await vault.getRefreshToken();
+    if (!refreshToken) return null;
+    try {
+      const data = await postAuth("mobile_refresh", {
+        refreshToken,
+        deviceId: getOrCreateDeviceId(),
+      });
+      storeTokens(data);
+      if (data.userId != null) currentUserId = data.userId;
+      else if (data.user?.id != null) currentUserId = data.user.id;
+      if (data.refreshToken) await vault.setRefreshToken(data.refreshToken);
+      return accessToken;
+    } catch {
+      accessToken = null;
+      accessExpSec = 0;
+      return null;
+    }
+  }, refreshHolder);
 }
 
 export async function ensureAccessToken(): Promise<string | null> {
@@ -88,6 +114,10 @@ export async function logoutMobile(): Promise<void> {
   } finally {
     accessToken = null;
     accessExpSec = 0;
+    currentUserId = null;
+    // NOTE: the encrypted offline queue is intentionally NOT cleared on
+    // logout — entries stay sealed under their owner's identity and can
+    // only sync when that same user signs back in (Gate 2 isolation).
     await vault.clearSession();
   }
 }

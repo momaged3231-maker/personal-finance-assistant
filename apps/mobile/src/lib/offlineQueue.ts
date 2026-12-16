@@ -19,6 +19,9 @@ export interface QueueStorage {
 export interface PendingConfirmDeps {
   storage: QueueStorage;
   getKeyMaterial: () => Promise<Uint8Array>;
+  /** Tenant identity stamping every new entry; sync sends ONLY entries
+   *  whose ownerUserId matches exactly (Gate 2 isolation, PR-42). */
+  ownerUserId: string;
 }
 
 export interface StoredPendingConfirm {
@@ -28,6 +31,8 @@ export interface StoredPendingConfirm {
   ciphertextB64: string;
   createdAt: number;
   actionType: string;
+  /** Owning user id (string). Null/absent = legacy entry — never synced. */
+  ownerUserId: string | null;
 }
 
 const QUEUE_KEY = "sahby:pending-confirms-v1";
@@ -71,7 +76,8 @@ function writeEntries(storage: QueueStorage, entries: StoredPendingConfirm[]): v
 
 export async function encryptConfirmAction(
   action: Record<string, unknown>,
-  keyMaterial: Uint8Array
+  keyMaterial: Uint8Array,
+  ownerUserId: string
 ): Promise<StoredPendingConfirm> {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const key = await importKey(keyMaterial);
@@ -86,6 +92,7 @@ export async function encryptConfirmAction(
     ciphertextB64: bytesToB64(ciphertext),
     createdAt: Date.now(),
     actionType: String(action.type || ""),
+    ownerUserId,
   };
 }
 
@@ -102,17 +109,22 @@ export async function decryptConfirmAction(
   return JSON.parse(new TextDecoder().decode(plain)) as Record<string, unknown>;
 }
 
-/** Encrypt + persist one confirmAction. Returns its idempotencyKey. */
+/** Encrypt + persist one confirmAction. Returns its idempotencyKey.
+ *  Fail-closed without an owner identity: an unowned financial payload
+ *  must never enter the queue (it could sync under the wrong session). */
 export async function enqueueConfirmAction(
   action: Record<string, unknown>,
   deps: PendingConfirmDeps
 ): Promise<string> {
+  if (!deps.ownerUserId) {
+    throw new Error("ownerUserId مطلوب لصفحة العمليات المعلقة — لن يتم حفظ عملية مالية بلا مالك");
+  }
   const withKey =
     typeof action.idempotencyKey === "string" && action.idempotencyKey
       ? action
       : { ...action, idempotencyKey: `mobile-${Date.now()}-${Math.random().toString(36).slice(2, 10)}` };
   const keyMaterial = await deps.getKeyMaterial();
-  const entry = await encryptConfirmAction(withKey, keyMaterial);
+  const entry = await encryptConfirmAction(withKey, keyMaterial, deps.ownerUserId);
   const entries = readEntries(deps.storage);
   entries.push(entry);
   writeEntries(deps.storage, entries);
@@ -127,6 +139,9 @@ export interface SyncResult {
   syncedIdempotencyKeys: string[];
   remaining: number;
   stoppedAtIdempotencyKey: string | null;
+  /** Entries belonging to other users (or legacy ownerless) — preserved
+   *  untouched, never decrypted-for-send, never deleted (Gate 2). */
+  skippedOtherOwner: number;
 }
 
 /**
@@ -141,11 +156,16 @@ export async function syncPendingConfirms(
   }
 ): Promise<SyncResult> {
   const entries = readEntries(deps.storage);
+  // Tenant isolation (Gate 2): ONLY this owner's entries are eligible.
+  // Other users' (and legacy ownerless) entries are neither decrypted for
+  // sending nor deleted — they wait for their own owner's session.
+  const mine = entries.filter((e) => e.ownerUserId != null && e.ownerUserId === deps.ownerUserId);
+  const skippedOtherOwner = entries.length - mine.length;
   const synced: string[] = [];
   let stoppedAt: string | null = null;
-  const keyMaterial = entries.length ? await deps.getKeyMaterial() : null;
+  const keyMaterial = mine.length ? await deps.getKeyMaterial() : null;
 
-  for (const entry of entries) {
+  for (const entry of mine) {
     if (!keyMaterial) break;
     let action: Record<string, unknown>;
     try {
@@ -176,5 +196,6 @@ export async function syncPendingConfirms(
     syncedIdempotencyKeys: synced,
     remaining: readEntries(deps.storage).length,
     stoppedAtIdempotencyKey: stoppedAt,
+    skippedOtherOwner,
   };
 }

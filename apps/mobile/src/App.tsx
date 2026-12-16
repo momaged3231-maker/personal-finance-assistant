@@ -6,7 +6,7 @@ import {
   listPendingConfirms,
   syncPendingConfirms,
 } from "./lib/offlineQueue";
-import { ensureAccessToken, loginWithPassword, logoutMobile } from "./lib/session";
+import { ensureAccessToken, getCurrentUserId, loginWithPassword, logoutMobile } from "./lib/session";
 import { getSessionVault } from "./lib/vault";
 
 // Vertical-slice prototype (PR-41): login -> balances -> assistant ask ->
@@ -74,9 +74,27 @@ export default function App() {
     setAccounts(Array.isArray(data.accounts) ? data.accounts : []);
   }
 
+  async function queueDeps() {
+    const vault = await getSessionVault();
+    return {
+      storage: window.localStorage,
+      getKeyMaterial: () => vault.getQueueKeyMaterial(),
+      ownerUserId: String(getCurrentUserId() ?? ""),
+    };
+  }
+
   useEffect(() => {
     (async () => {
-      const vault = await getSessionVault();
+      let vault;
+      try {
+        vault = await getSessionVault();
+      } catch (err) {
+        // Fail-closed on native: no secure vault, no login screen pretense.
+        setVaultKind("unavailable");
+        setStatus(err instanceof Error ? err.message : "خزنة الجهاز غير متاحة");
+        setScreen("login");
+        return;
+      }
       setVaultKind(vault.kind);
       await refreshCounts();
       const token = await ensureAccessToken().catch(() => null);
@@ -170,11 +188,7 @@ export default function App() {
       } else {
         // Network failure: encrypt + queue with the SAME idempotency key.
         try {
-          const vault = await getSessionVault();
-          const key = await enqueueConfirmAction(action as Record<string, unknown>, {
-            storage: window.localStorage,
-            getKeyMaterial: () => vault.getQueueKeyMaterial(),
-          });
+          const key = await enqueueConfirmAction(action as Record<string, unknown>, await queueDeps());
           await refreshCounts();
           setStatus(`لا شبكة — العملية محفوظة مشفرة وهتتزامن أول ما ترجع (مفتاح ${key})`);
           setPendingAction(null);
@@ -191,10 +205,8 @@ export default function App() {
     setBusy(true);
     setStatus("");
     try {
-      const vault = await getSessionVault();
       const result = await syncPendingConfirms({
-        storage: window.localStorage,
-        getKeyMaterial: () => vault.getQueueKeyMaterial(),
+        ...(await queueDeps()),
         postConfirm: async (action) => {
           const res = await apiFetch("/api/assistant", {
             method: "POST",

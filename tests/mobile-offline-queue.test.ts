@@ -21,9 +21,10 @@ function memoryStorage(): QueueStorage & { dump: () => string } {
 
 // Fixed TEST-ONLY key material (never used outside unit tests).
 const TEST_KEY = new Uint8Array(32).fill(7);
-const deps = (storage: QueueStorage) => ({
+const deps = (storage: QueueStorage, ownerUserId = "user-a") => ({
   storage,
   getKeyMaterial: async () => TEST_KEY,
+  ownerUserId,
 });
 
 const ACTION = {
@@ -38,7 +39,7 @@ const ACTION = {
 };
 
 test("encrypt/decrypt roundtrip preserves the confirm payload", async () => {
-  const entry = await encryptConfirmAction(ACTION, TEST_KEY);
+  const entry = await encryptConfirmAction(ACTION, TEST_KEY, "user-a");
   const back = await decryptConfirmAction(entry, TEST_KEY);
   assert.deepEqual(back, ACTION);
   assert.equal(entry.idempotencyKey, "mobile-test-key-1");
@@ -107,6 +108,44 @@ test("lost response: replay hits server dedupe, ledger written exactly once", as
   assert.equal(second.remaining, 0);
   assert.equal(ledger.size, 1, "exactly one ledger write despite two deliveries");
   assert.equal(deliveries, 2);
+});
+
+test("Gate 2 mandatory: A queues → logout → B syncs sends ZERO of A's entries", async () => {
+  const storage = memoryStorage();
+  await enqueueConfirmAction(ACTION, deps(storage, "user-a"));
+
+  const sentAsB: string[] = [];
+  const asB = await syncPendingConfirms({
+    ...deps(storage, "user-b"),
+    postConfirm: async (action) => {
+      sentAsB.push(String(action.idempotencyKey));
+      return { ok: true, status: 200 };
+    },
+  });
+  assert.deepEqual(sentAsB, [], "nothing of A's queue is sent under B's session");
+  assert.equal(asB.skippedOtherOwner, 1);
+  assert.equal(asB.remaining, 1, "A's entry preserved untouched across account switch");
+  assert.equal(listPendingConfirms(storage)[0]?.ownerUserId, "user-a");
+
+  const sentAsA: string[] = [];
+  const asA = await syncPendingConfirms({
+    ...deps(storage, "user-a"),
+    postConfirm: async (action) => {
+      sentAsA.push(String(action.idempotencyKey));
+      return { ok: true, status: 200 };
+    },
+  });
+  assert.deepEqual(sentAsA, ["mobile-test-key-1"], "A's entry syncs only under A");
+  assert.equal(asA.remaining, 0);
+});
+
+test("enqueue without an owner identity fails closed", async () => {
+  const storage = memoryStorage();
+  await assert.rejects(
+    () => enqueueConfirmAction(ACTION, deps(storage, "")),
+    /ownerUserId/
+  );
+  assert.equal(listPendingConfirms(storage).length, 0, "nothing queued unowned");
 });
 
 test("server rejection (409) stops the drain and keeps the entry", async () => {

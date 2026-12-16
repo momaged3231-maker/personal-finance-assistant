@@ -151,6 +151,13 @@ export async function POST(req: NextRequest) {
       }
       const { email, password } = body;
       const loginDeviceId = typeof body.deviceId === "string" ? body.deviceId.trim() : "";
+      // Header/body device must agree when both are presented (PR-41):
+      // prevents re-binding a session to a different device than the
+      // one the client claims in the body.
+      const loginHeaderDevice = (req.headers.get("x-device-id") || "").trim();
+      if (loginHeaderDevice && loginDeviceId && loginHeaderDevice !== loginDeviceId) {
+        return NextResponse.json({ error: "عدم تطابق بيانات الجهاز" }, { status: 403 });
+      }
       if (!email || !password) {
         return NextResponse.json({ error: "يرجى إدخال البريد الإلكتروني وكلمة المرور" }, { status: 400 });
       }
@@ -207,9 +214,15 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "Refresh Token مطلوب" }, { status: 400 });
       }
       const refreshDeviceId = typeof body.deviceId === "string" ? body.deviceId.trim() : "";
+      const refreshHeaderDevice = (req.headers.get("x-device-id") || "").trim();
+      if (refreshHeaderDevice && refreshDeviceId && refreshHeaderDevice !== refreshDeviceId) {
+        return NextResponse.json({ error: "عدم تطابق بيانات الجهاز" }, { status: 403 });
+      }
+      const presentedDeviceId = refreshDeviceId || refreshHeaderDevice || null;
       const tokens = await rotateMobileSession(
         refreshToken,
-        refreshDeviceId ? deviceFingerprint(refreshDeviceId) : null
+        presentedDeviceId,
+        presentedDeviceId ? deviceFingerprint(presentedDeviceId) : null
       );
       if (!tokens) {
         return NextResponse.json(
@@ -222,6 +235,7 @@ export async function POST(req: NextRequest) {
         accessToken: tokens.accessToken,
         refreshToken: tokens.refreshToken,
         accessExpiresInSec: tokens.accessExpiresInSec,
+        userId: tokens.userId,
       });
     }
 
