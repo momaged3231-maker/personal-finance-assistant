@@ -34,21 +34,32 @@ jobs:
       # NOTE: android-actions/setup-android v3 tries to install the legacy
       # "tools" package, which modern SDK repos no longer publish. The
       # ubuntu runner image ships cmdline-tools; drive sdkmanager directly.
-      # android-37 is not published in runner repos yet (checked stable +
-      # canary 2026-12-16): install the latest available platform and point
-      # the CI copy of variables.gradle at it. The committed file stays 37
-      # per the owner matrix; revisit at release-gate time.
-      - name: Install Android SDK packages (latest available)
+      # android-37 is not published in runner repos yet (verified stable +
+      # canary 2026-12-16; --list also surfaces non-installable preview
+      # entries like android-38, so probe by real installs instead):
+      # try 37, then 36, then 35 on the stable channel and point the CI
+      # copy of variables.gradle at whichever installed. The committed
+      # file stays 37 per the owner matrix; revisit at release time.
+      - name: Install Android SDK packages (latest installable)
         run: |
           export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
           export PATH="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin:$ANDROID_SDK_ROOT/platform-tools:$PATH"
           yes | sdkmanager --sdk_root="$ANDROID_SDK_ROOT" --licenses > /dev/null || true
-          LATEST=$(sdkmanager --sdk_root="$ANDROID_SDK_ROOT" --list 2>/dev/null | grep -oE "platforms;android-[0-9]+" | sort -uV | tail -1)
-          API="${LATEST#platforms;android-}"
-          echo "Latest available platform: $LATEST (API $API)"
-          sdkmanager --sdk_root="$ANDROID_SDK_ROOT" --channel=3 "$LATEST" "build-tools;${API}.0.0" "platform-tools" \
-            || sdkmanager --sdk_root="$ANDROID_SDK_ROOT" --channel=3 "$LATEST" "platform-tools"
-          sed -i "s/compileSdkVersion = 37/compileSdkVersion = ${API}/; s/targetSdkVersion = 37/targetSdkVersion = ${API}/" apps/mobile/android/variables.gradle
+          INSTALLED=""
+          for API in 37 36 35; do
+            echo "Trying platforms;android-$API ..."
+            if sdkmanager --sdk_root="$ANDROID_SDK_ROOT" --channel=0 "platforms;android-$API" "build-tools;$API.0.0" "platform-tools"; then
+              INSTALLED="$API"
+              break
+            fi
+          done
+          if [ -z "$INSTALLED" ]; then
+            echo "No installable platform found. Available:"
+            sdkmanager --sdk_root="$ANDROID_SDK_ROOT" --list 2>/dev/null | grep -oE "(platforms|build-tools);android-[0-9]+|build-tools;[0-9]+\.0\.0" | sort -u | tail -30
+            exit 1
+          fi
+          echo "Installed API level: $INSTALLED"
+          sed -i "s/compileSdkVersion = 37/compileSdkVersion = ${INSTALLED}/; s/targetSdkVersion = 37/targetSdkVersion = ${INSTALLED}/" apps/mobile/android/variables.gradle
           grep -E "SdkVersion" apps/mobile/android/variables.gradle
 
       - name: Install mobile deps
