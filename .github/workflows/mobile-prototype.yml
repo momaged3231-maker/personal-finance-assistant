@@ -34,12 +34,22 @@ jobs:
       # NOTE: android-actions/setup-android v3 tries to install the legacy
       # "tools" package, which modern SDK repos no longer publish. The
       # ubuntu runner image ships cmdline-tools; drive sdkmanager directly.
-      - name: Install Android SDK packages (platform 37)
+      # android-37 is not published in runner repos yet (checked stable +
+      # canary 2026-12-16): install the latest available platform and point
+      # the CI copy of variables.gradle at it. The committed file stays 37
+      # per the owner matrix; revisit at release-gate time.
+      - name: Install Android SDK packages (latest available)
         run: |
           export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
           export PATH="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin:$ANDROID_SDK_ROOT/platform-tools:$PATH"
           yes | sdkmanager --sdk_root="$ANDROID_SDK_ROOT" --licenses > /dev/null || true
-          sdkmanager --sdk_root="$ANDROID_SDK_ROOT" --channel=3 "platforms;android-37" "build-tools;37.0.0" "platform-tools"
+          LATEST=$(sdkmanager --sdk_root="$ANDROID_SDK_ROOT" --list 2>/dev/null | grep -oE "platforms;android-[0-9]+" | sort -uV | tail -1)
+          API="${LATEST#platforms;android-}"
+          echo "Latest available platform: $LATEST (API $API)"
+          sdkmanager --sdk_root="$ANDROID_SDK_ROOT" "$LATEST" "build-tools;${API}.0.0" "platform-tools" \
+            || sdkmanager --sdk_root="$ANDROID_SDK_ROOT" "$LATEST" "platform-tools"
+          sed -i "s/compileSdkVersion = 37/compileSdkVersion = ${API}/; s/targetSdkVersion = 37/targetSdkVersion = ${API}/" apps/mobile/android/variables.gradle
+          grep -E "SdkVersion" apps/mobile/android/variables.gradle
 
       - name: Install mobile deps
         working-directory: apps/mobile
