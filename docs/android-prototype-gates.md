@@ -25,8 +25,16 @@ merged, deployed, or migrated to production** until a separate approval.
   Android SDK) because the dev machine has no Android SDK. CI currently
   installs API 36 (the newest installable platform in runner repos;
   android-37 is not published there yet, checked stable + canary) and
-  retargets only its ephemeral `variables.gradle` copy; the committed
-  file stays at compile/target 37 per the owner matrix.
+  retargets only its ephemeral `variables.gradle` copy (incl. AndroidX
+  core 1.19.1 → 1.16.0, since 1.19.x requires compileSdk ≥ 37); the
+  committed file stays at compile/target 37 per the owner matrix.
+- **CI evidence (2026-12-16):** run `49837862471` **success** — bundle
+  build ✓, secrets scan ✓, `cap sync` ✓ (6 plugins), `assembleDebug` ✓,
+  artifact `sahby-mobile-prototype-apk` uploaded. Downloaded APK
+  (22.6 MB) inspected: `classes*.dex`, `AndroidManifest.xml`, and the
+  bundled local UI under `assets/public/` (index.html + offline.html)
+  are all present. Debug build only — Release/R8 needs owner signing
+  secrets at the release gate.
   Debug APK only at this stage; Release/R8 needs owner signing secrets.
 
 ## Gate 1 — Mobile authentication · 🟡 CODE+UNIT PASS, live proof pending isolated env
