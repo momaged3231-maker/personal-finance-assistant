@@ -62,7 +62,13 @@ jobs:
           fi
           echo "Installed API level: $INSTALLED"
           sed -i "s/compileSdkVersion = 37/compileSdkVersion = ${INSTALLED}/; s/targetSdkVersion = 37/targetSdkVersion = ${INSTALLED}/" apps/mobile/android/variables.gradle
-          grep -E "SdkVersion" apps/mobile/android/variables.gradle
+          # Template AndroidX core 1.19.1 requires compileSdk >= 37 (AAR
+          # metadata check). When CI falls back to API 36, pin the CI copy
+          # to the last 36-compatible AndroidX core. Committed file stays.
+          if [ "$INSTALLED" != "37" ]; then
+            sed -i "s/androidxCoreVersion = '1.19.1'/androidxCoreVersion = '1.17.1'/" apps/mobile/android/variables.gradle
+          fi
+          grep -E "SdkVersion|androidxCoreVersion" apps/mobile/android/variables.gradle
 
       - name: Install mobile deps
         working-directory: apps/mobile
