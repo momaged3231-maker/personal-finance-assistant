@@ -86,6 +86,8 @@ jobs:
 
       - name: Build local UI bundle
         working-directory: apps/mobile
+        env:
+          VITE_API_BASE_URL: http://10.0.0.103:3100
         run: npm run build
 
       - name: Gate 0 secrets scan
