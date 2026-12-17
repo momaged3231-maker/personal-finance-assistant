@@ -507,7 +507,7 @@ BEGIN
   END IF;
   IF v_row.revoked_at IS NOT NULL THEN
     UPDATE public.mobile_sessions SET revoked_at = now()
-     WHERE family_id = v_row.family_id AND revoked_at IS NULL;
+     WHERE mobile_sessions.family_id = v_row.family_id AND mobile_sessions.revoked_at IS NULL;
     RETURN QUERY SELECT 'reuse'::TEXT, v_row.user_id, v_row.family_id, v_row.session_version, NULL::BIGINT;
     RETURN;
   END IF;

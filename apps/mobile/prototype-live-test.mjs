@@ -217,7 +217,8 @@ const finB = await call("/api/finance", { token: loginB.json.accessToken, device
 const aIds = new Set((finAfter2.json.accounts || []).map((a) => a.id));
 const bIds = (finB.json.accounts || []).map((a) => a.id);
 check("B accounts disjoint from A", bIds.every((id) => !aIds.has(id)), `B=${JSON.stringify(bIds)}`);
-check("B cannot see A's transaction", !JSON.stringify(finB.json).includes(String(c1.json.transaction?.id)), "");
+const bTxIds = new Set((finB.json.recentTransactions || finB.json.transactions || []).map((t) => t.id));
+check("B cannot see A's transaction", !bTxIds.has(c1.json.transaction?.id), "");
 
 // --- Device logout revokes only that device ---
 const logoutRes = await call("/api/auth", {

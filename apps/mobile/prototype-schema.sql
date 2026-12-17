@@ -143,7 +143,7 @@ BEGIN
   END IF;
   IF v_row.revoked_at IS NOT NULL THEN
     UPDATE public.mobile_sessions SET revoked_at = now()
-     WHERE family_id = v_row.family_id AND revoked_at IS NULL;
+     WHERE mobile_sessions.family_id = v_row.family_id AND mobile_sessions.revoked_at IS NULL;
     RETURN QUERY SELECT 'reuse'::TEXT, v_row.user_id, v_row.family_id, v_row.session_version, NULL::BIGINT;
     RETURN;
   END IF;
@@ -156,7 +156,7 @@ BEGIN
     RETURN QUERY SELECT 'device_mismatch'::TEXT, v_row.user_id, v_row.family_id, v_row.session_version, NULL::BIGINT;
     RETURN;
   END IF;
-  SELECT session_version INTO v_user_version FROM public.users WHERE id = v_row.user_id;
+  SELECT u.session_version INTO v_user_version FROM public.users u WHERE u.id = v_row.user_id;
   IF NOT FOUND OR COALESCE(v_user_version, 0) <> v_row.session_version THEN
     UPDATE public.mobile_sessions SET revoked_at = now() WHERE id = v_row.id;
     RETURN QUERY SELECT 'version_mismatch'::TEXT, v_row.user_id, v_row.family_id, v_row.session_version, NULL::BIGINT;
@@ -184,6 +184,8 @@ ALTER TABLE public.blocked_devices ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.ai_messages ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.mobile_sessions ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC, anon, authenticated;
-GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM PUBLIC, anon, authenticated;
+GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO service_role;
+GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO service_role;
 REVOKE ALL ON FUNCTION public.rotate_mobile_session(TEXT, TEXT, TIMESTAMPTZ, TEXT) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.rotate_mobile_session(TEXT, TEXT, TIMESTAMPTZ, TEXT) TO service_role;
