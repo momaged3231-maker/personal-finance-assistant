@@ -2,6 +2,15 @@
 
 # dependencies
 /node_modules
+/apps/mobile/node_modules/
+/apps/mobile/dist/
+/apps/mobile/android/.gradle/
+/apps/mobile/android/build/
+/apps/mobile/android/app/build/
+/apps/mobile/android/local.properties
+/apps/mobile/android/app/google-services.json
+/apps/mobile/android/app/src/main/assets/public/
+/apps/mobile/.env.prototype.local
 /.pnp
 .pnp.*
 .yarn/*

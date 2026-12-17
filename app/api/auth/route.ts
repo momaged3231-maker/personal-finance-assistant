@@ -24,6 +24,7 @@ import { signValue } from "@/lib/cookie-sign";
 import { hashPassword, verifyPassword, isHashedPassword, isWeakPassword } from "@/lib/password";
 import { isRateLimited } from "@/lib/rate-limit";
 import { provisionNewTenant, upsertMarketingLead } from "@/lib/onboarding";
+import { createMobileSession, rotateMobileSession, revokeMobileSession } from "@/lib/mobile-auth";
 import {
   createPasswordResetToken,
   parsePasswordResetToken,
@@ -138,6 +139,111 @@ export async function POST(req: NextRequest) {
       cookieStore.delete("finance_impersonate_user_id");
 
       return NextResponse.json({ success: true, user: sanitizeUser(user as unknown as Record<string, unknown>) });
+    }
+
+    // 1b. MOBILE LOGIN (PR-41 prototype, Gate 1): same password verification
+    // and standing/device checks as web login, but issues Bearer tokens
+    // instead of a cookie. The password is never persisted client-side.
+    if (action === "mobile_login") {
+      const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+      if (isRateLimited(`mobile-login:${ip}`, 10, 10 * 60 * 1000)) {
+        return NextResponse.json({ error: "محاولات كثيرة جداً. حاول بعد 10 دقائق." }, { status: 429 });
+      }
+      const { email, password } = body;
+      const loginDeviceId = typeof body.deviceId === "string" ? body.deviceId.trim() : "";
+      // Header/body device must agree when both are presented (PR-41):
+      // prevents re-binding a session to a different device than the
+      // one the client claims in the body.
+      const loginHeaderDevice = (req.headers.get("x-device-id") || "").trim();
+      if (loginHeaderDevice && loginDeviceId && loginHeaderDevice !== loginDeviceId) {
+        return NextResponse.json({ error: "عدم تطابق بيانات الجهاز" }, { status: 403 });
+      }
+      if (!email || !password) {
+        return NextResponse.json({ error: "يرجى إدخال البريد الإلكتروني وكلمة المرور" }, { status: 400 });
+      }
+      if (!loginDeviceId) {
+        return NextResponse.json({ error: "معرّف الجهاز مطلوب لتسجيل دخول التطبيق" }, { status: 400 });
+      }
+      const user = await getUserByEmail(email);
+      if (!user) {
+        return NextResponse.json({ error: "البريد الإلكتروني أو كلمة المرور غير صحيحة" }, { status: 401 });
+      }
+      let passwordOk = false;
+      if (isHashedPassword(user.password)) {
+        passwordOk = verifyPassword(password, user.password);
+      } else {
+        passwordOk = Boolean(user.password && user.password === password && password);
+        if (passwordOk) {
+          try {
+            const client = requireSupabase();
+            await client.from("users").update({ password: hashPassword(password) }).eq("id", user.id);
+          } catch {
+            // Non-fatal: retries on next login (same as web login).
+          }
+        }
+      }
+      if (!passwordOk) {
+        return NextResponse.json({ error: "البريد الإلكتروني أو كلمة المرور غير صحيحة" }, { status: 401 });
+      }
+      if (user.is_blocked) {
+        return NextResponse.json({ error: "تم حظر هذا الحساب من دخول النظام. يرجى التواصل مع الإدارة." }, { status: 403 });
+      }
+      if (await isDeviceBlocked(loginDeviceId || user.device_id)) {
+        return NextResponse.json({ error: "هذا الجهاز محظور من الدخول إلى النظام. تواصل مع الإدارة." }, { status: 403 });
+      }
+      await persistUserDeviceId(user.id, loginDeviceId);
+      const tokens = await createMobileSession(
+        user.id,
+        getSessionVersion(user),
+        loginDeviceId,
+        deviceFingerprint(loginDeviceId)
+      );
+      return NextResponse.json({
+        success: true,
+        accessToken: tokens.accessToken,
+        refreshToken: tokens.refreshToken,
+        accessExpiresInSec: tokens.accessExpiresInSec,
+        user: sanitizeUser(user as unknown as Record<string, unknown>),
+      });
+    }
+
+    // 1c. MOBILE REFRESH: single-use rotation (reuse = family revoked).
+    if (action === "mobile_refresh") {
+      const refreshToken = typeof body.refreshToken === "string" ? body.refreshToken : "";
+      if (!refreshToken) {
+        return NextResponse.json({ error: "Refresh Token مطلوب" }, { status: 400 });
+      }
+      const refreshDeviceId = typeof body.deviceId === "string" ? body.deviceId.trim() : "";
+      const refreshHeaderDevice = (req.headers.get("x-device-id") || "").trim();
+      if (refreshHeaderDevice && refreshDeviceId && refreshHeaderDevice !== refreshDeviceId) {
+        return NextResponse.json({ error: "عدم تطابق بيانات الجهاز" }, { status: 403 });
+      }
+      const presentedDeviceId = refreshDeviceId || refreshHeaderDevice || null;
+      const tokens = await rotateMobileSession(
+        refreshToken,
+        presentedDeviceId,
+        presentedDeviceId ? deviceFingerprint(presentedDeviceId) : null
+      );
+      if (!tokens) {
+        return NextResponse.json(
+          { error: "انتهت الجلسة — سجّل الدخول مرة أخرى", unauthenticated: true },
+          { status: 401 }
+        );
+      }
+      return NextResponse.json({
+        success: true,
+        accessToken: tokens.accessToken,
+        refreshToken: tokens.refreshToken,
+        accessExpiresInSec: tokens.accessExpiresInSec,
+        userId: tokens.userId,
+      });
+    }
+
+    // 1d. MOBILE LOGOUT: revokes ONLY this device's session row.
+    if (action === "mobile_logout") {
+      const refreshToken = typeof body.refreshToken === "string" ? body.refreshToken : "";
+      if (refreshToken) await revokeMobileSession(refreshToken);
+      return NextResponse.json({ success: true });
     }
 
     // 2. REGISTER / SIGNUP

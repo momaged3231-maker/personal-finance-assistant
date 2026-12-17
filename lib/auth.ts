@@ -4,6 +4,7 @@ import { requireSupabase } from "./supabase";
 import { verifyValue } from "./cookie-sign";
 import {
   parseImpersonationCookieValue,
+  parseMobileAccessPayload,
   parseSessionCookieValue,
   sessionVersionMatches,
   type ImpersonationCookiePayload,
@@ -54,6 +55,24 @@ async function readCookiePayload(name: string): Promise<SessionCookiePayload | n
 /** The real logged-in session (ignores impersonation). */
 export async function getBaseSession(): Promise<SessionCookiePayload | null> {
   return readCookiePayload("finance_user_id");
+}
+
+/**
+ * Mobile Bearer session (PR-41 prototype): verifies the HMAC signature and
+ * expiry of an `Authorization: Bearer …` mobile access token. Cookie
+ * sessions keep priority in requireActiveUser — web behavior is unchanged.
+ * All downstream checks (session_version, device block, standing) apply
+ * identically because the payload maps onto SessionCookiePayload.
+ */
+export async function getBearerSession(): Promise<SessionCookiePayload | null> {
+  try {
+    const header = (await headers()).get("authorization") || "";
+    const match = header.match(/^Bearer\s+(.+)$/i);
+    if (!match) return null;
+    return parseMobileAccessPayload(verifyValue(match[1].trim()));
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -162,7 +181,11 @@ function forbidden(): Response {
 }
 
 export async function requireActiveUser(): Promise<ActiveUserContext> {
-  const base = await getBaseSession();
+  // Web cookie first (unchanged); mobile Bearer as fallback (PR-41).
+  const cookieBase = await getBaseSession();
+  const bearerBase = cookieBase ? null : await getBearerSession();
+  const base = cookieBase ?? bearerBase;
+  const viaBearer = !cookieBase && !!bearerBase;
   const impersonate = await getImpersonationSession();
 
   if (!base) throw unauthorized();
@@ -176,6 +199,11 @@ export async function requireActiveUser(): Promise<ActiveUserContext> {
   // even with an otherwise-valid session — checked on every protected request.
   // Fail-closed: isDeviceBlocked throws on DB error (propagates as 500, never a pass).
   const presentedDeviceId = await getPresentedDeviceId();
+  // Bearer sessions are device-bound by contract (PR-41 review): a mobile
+  // request without x-device-id is refused outright — fingerprint binding
+  // must never be skippable by simply omitting the header. Web cookies
+  // keep their existing presented-or-stored-device semantics.
+  if (viaBearer && !presentedDeviceId) throw forbidden();
   if (await isDeviceBlocked(presentedDeviceId || baseUser.device_id)) throw forbidden();
   // Session-device binding: if this cookie was issued bound to a device
   // fingerprint, requests presenting a DIFFERENT device are rejected (a

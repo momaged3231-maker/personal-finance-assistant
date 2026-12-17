@@ -86,6 +86,43 @@ export function parseImpersonationCookieValue(
   return { userId, expiresAt };
 }
 
+/**
+ * Mobile access-token payload (HMAC-signed like cookies, PR-41 prototype):
+ *   "m:<userId>:<sessionVersion>:<expUnixSec>:<deviceFp16-or-dash>"
+ * Short-lived (15 min); the long-lived credential is the rotating refresh
+ * token (lib/mobile-auth.ts). Expiry is checked here; session_version is
+ * re-checked against the DB on every API request (lib/auth.ts), so a
+ * password change/logout kills outstanding mobile tokens immediately.
+ */
+export function formatMobileAccessPayload(
+  userId: number,
+  sessionVersion: number,
+  expUnixSec: number,
+  deviceFingerprint?: string | null
+): string {
+  const version = Number.isSafeInteger(sessionVersion) && sessionVersion > 0 ? sessionVersion : 0;
+  const fp =
+    typeof deviceFingerprint === "string" && /^[a-f0-9]{16}$/.test(deviceFingerprint)
+      ? deviceFingerprint
+      : "-";
+  return `m:${userId}:${version}:${expUnixSec}:${fp}`;
+}
+
+export function parseMobileAccessPayload(
+  payload: string | null | undefined,
+  nowUnixSec: number = Math.floor(Date.now() / 1000)
+): SessionCookiePayload | null {
+  if (!payload) return null;
+  const match = payload.match(/^m:(\d+):(\d+):(\d+):([a-f0-9]{16}|-)$/);
+  if (!match) return null;
+  const userId = Number(match[1]);
+  const version = Number(match[2]);
+  const exp = Number(match[3]);
+  if (!Number.isSafeInteger(userId) || userId <= 0 || !Number.isSafeInteger(version)) return null;
+  if (!Number.isSafeInteger(exp) || exp <= nowUnixSec) return null;
+  return { userId, version, deviceFingerprint: match[4] === "-" ? null : match[4] };
+}
+
 /** Legacy cookies (version null) count as version 0. */
 export function sessionVersionMatches(
   cookieVersion: number | null,

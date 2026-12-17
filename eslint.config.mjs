@@ -12,6 +12,9 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Mobile prototype target (PR-41): separate Vite/Capacitor toolchain,
+    // generated Android assets must never lint as web source.
+    "apps/mobile/**",
   ]),
 ]);
 

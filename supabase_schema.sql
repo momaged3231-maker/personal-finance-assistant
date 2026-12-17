@@ -458,6 +458,86 @@ $$;
 REVOKE ALL ON FUNCTION public.search_knowledge_chunks(TEXT, INT) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.search_knowledge_chunks(TEXT, INT) TO service_role;
 
+-- 21b. Mobile sessions (PR-41 prototype, Gate 1 — NOT applied to prod yet):
+-- one row per device login; refresh tokens stored ONLY as SHA-256 hashes;
+-- rotation marks the predecessor revoked (replaced_by_id) and reuse of a
+-- revoked token revokes the whole family. session_version snapshot links
+-- the row to the global invalidation mechanism (password change/logout-all).
+CREATE TABLE IF NOT EXISTS public.mobile_sessions (
+  id BIGSERIAL PRIMARY KEY,
+  user_id BIGINT NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  device_id TEXT,
+  family_id TEXT NOT NULL,
+  refresh_token_hash TEXT NOT NULL,
+  session_version INT NOT NULL DEFAULT 0,
+  expires_at TIMESTAMPTZ NOT NULL,
+  revoked_at TIMESTAMPTZ,
+  replaced_by_id BIGINT REFERENCES public.mobile_sessions(id) ON DELETE SET NULL,
+  last_used_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
+);
+CREATE UNIQUE INDEX IF NOT EXISTS mobile_sessions_refresh_hash_uindex
+  ON public.mobile_sessions(refresh_token_hash);
+CREATE INDEX IF NOT EXISTS idx_mobile_sessions_user ON public.mobile_sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_mobile_sessions_family ON public.mobile_sessions(family_id);
+ALTER TABLE public.mobile_sessions ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.mobile_sessions FROM PUBLIC, anon, authenticated;
+GRANT ALL ON public.mobile_sessions TO service_role;
+
+-- Atomic refresh rotation (PR-42): one transaction, FOR UPDATE row lock.
+-- Concurrent refreshes with the same token serialize; exactly ONE
+-- successor row can be minted. Decisions: rotate | missing | reuse
+-- (family revoked) | expired | device_mismatch | version_mismatch.
+CREATE OR REPLACE FUNCTION public.rotate_mobile_session(
+  p_old_hash TEXT, p_new_hash TEXT, p_new_expires TIMESTAMPTZ, p_presented_device_id TEXT
+)
+RETURNS TABLE(decision TEXT, user_id BIGINT, family_id TEXT, session_version INT, new_id BIGINT)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
+AS $$
+DECLARE
+  v_row record;
+  v_user_version INT;
+  v_new_id BIGINT;
+BEGIN
+  SELECT * INTO v_row FROM public.mobile_sessions
+   WHERE refresh_token_hash = p_old_hash FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN QUERY SELECT 'missing'::TEXT, NULL::BIGINT, NULL::TEXT, NULL::INT, NULL::BIGINT;
+    RETURN;
+  END IF;
+  IF v_row.revoked_at IS NOT NULL THEN
+    UPDATE public.mobile_sessions SET revoked_at = now()
+     WHERE mobile_sessions.family_id = v_row.family_id AND mobile_sessions.revoked_at IS NULL;
+    RETURN QUERY SELECT 'reuse'::TEXT, v_row.user_id, v_row.family_id, v_row.session_version, NULL::BIGINT;
+    RETURN;
+  END IF;
+  IF v_row.expires_at <= now() THEN
+    UPDATE public.mobile_sessions SET revoked_at = now() WHERE id = v_row.id;
+    RETURN QUERY SELECT 'expired'::TEXT, v_row.user_id, v_row.family_id, v_row.session_version, NULL::BIGINT;
+    RETURN;
+  END IF;
+  IF p_presented_device_id IS NULL OR v_row.device_id IS NULL OR p_presented_device_id <> v_row.device_id THEN
+    RETURN QUERY SELECT 'device_mismatch'::TEXT, v_row.user_id, v_row.family_id, v_row.session_version, NULL::BIGINT;
+    RETURN;
+  END IF;
+  SELECT session_version INTO v_user_version FROM public.users WHERE id = v_row.user_id;
+  IF NOT FOUND OR COALESCE(v_user_version, 0) <> v_row.session_version THEN
+    UPDATE public.mobile_sessions SET revoked_at = now() WHERE id = v_row.id;
+    RETURN QUERY SELECT 'version_mismatch'::TEXT, v_row.user_id, v_row.family_id, v_row.session_version, NULL::BIGINT;
+    RETURN;
+  END IF;
+  INSERT INTO public.mobile_sessions(user_id, device_id, family_id, refresh_token_hash, session_version, expires_at)
+  VALUES (v_row.user_id, v_row.device_id, v_row.family_id, p_new_hash, v_row.session_version, p_new_expires)
+  RETURNING id INTO v_new_id;
+  UPDATE public.mobile_sessions
+     SET revoked_at = now(), replaced_by_id = v_new_id, last_used_at = now()
+   WHERE id = v_row.id;
+  RETURN QUERY SELECT 'rotate'::TEXT, v_row.user_id, v_row.family_id, v_row.session_version, v_new_id;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.rotate_mobile_session(TEXT, TEXT, TIMESTAMPTZ, TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.rotate_mobile_session(TEXT, TEXT, TIMESTAMPTZ, TEXT) TO service_role;
+
 -- 21. Long-term Memory Summaries (ملخصات متجددة لذاكرة المساعد طويلة المدى)
 CREATE TABLE IF NOT EXISTS public.ai_memory_summaries (
   id BIGSERIAL PRIMARY KEY,
